@@ -1,0 +1,92 @@
+# 资料核对记录（VERIFICATION）
+
+本项目把芯片约束集中到 `src/profiles.js`，本文件记录每类参数的依据与尚未完全确认的边界。核对方法：
+
+1. 对照 ST 官方 **HAL RCC 头文件** 与 **CMSIS device 头文件**：解析 PLL 分频合法值、MCO 预分频宏（`RCC_MCODIV_*` / `RCC_MCOPRE_*`）、MCO 时钟源选择宏。
+2. 对照 ST **参考手册（RM）** 与 **数据手册（DS）**：PLL 参考输入范围、VCO 频段、PLL 输出与 MCO 引脚的频率上限、MCO 抽头选择。
+3. 把整理结果写成 `profiles` 静态数据，并用 `tests/solver.test.mjs` 固化关键回归（尤其是 v8 犯过的错误）。
+
+ST 官方 HAL 头文件仓库（均为 `STMicroelectronics/stm32<family>xx-hal-driver` 的 `Inc/stm32<family>xx_hal_rcc.h`）：
+
+- `stm32f1xx-hal-driver`、`stm32f4xx-hal-driver`、`stm32f7xx-hal-driver`
+- `stm32l4xx-hal-driver`、`stm32l5xx-hal-driver`
+- `stm32g0xx-hal-driver`、`stm32g4xx-hal-driver`
+- `stm32wbxx-hal-driver`、`stm32wlxx-hal-driver`
+- `stm32h5xx-hal-driver`、`stm32h7xx-hal-driver`
+- `stm32u5xx-hal-driver`、`stm32c0xx-hal-driver`
+
+CMSIS 头文件示例：`STMicroelectronics/cmsis-device-g0` 的 `Include/stm32g0b1xx.h`（用于确认 G0B1 的 MCOPRE 字段宽度）。
+
+## 1. 关键修正（相对旧版 v8）
+
+| 项目 | v8 的做法 | 核对后做法 | 依据 |
+| --- | --- | --- | --- |
+| F4/F7 MCO 分频 | 含 `/6.33`、`/7.75`、`/16` | 仅 `/1…/5` | STM32F4/F7 HAL 的 `RCC_MCODIV_*` 定义；RM0090 / RM0385 |
+| L4/L4+/G4 MCO 源 | 用 PLLP | 主 PLL 的 **R 输出**（PLLR 仅 `/2,/4,/6,/8`） | RM0351 / RM0432 / RM0440；HAL `__HAL_RCC_MCO` 源配置 |
+| L4/L4+/G4/WB/L5 MCO 分频 | 含 `/32,/64,/128` | 仅 `/1,/2,/4,/8,/16` | 对应系列 HAL `RCC_MCODIV_*` |
+| L4/L4+ PLLM 范围 | 范围偏宽 | M 1–8，N 8–86，VCO 64–344 | RM0351 / RM0432 |
+| G0 基础型 | MCOPRE 含 256/512/1024 | `/1…/128`（3 bit） | RM0444；G0 基础型 CMSIS |
+| G0B1/G0C1 | 未区分 / MCOPRE 位宽不确定 | 双 MCO，MCOPRE 4 bit 到 `/1024`，PLL 抽头可选 PLLRCLK/PLLPCLK/PLLQCLK | CMSIS `stm32g0b1xx.h` 的 `RCC_CFGR_MCOPRE` 4 bit；RM0444 |
+| G0 PLLR/Q 分频 | 误当作离散集合 | 整数连续 2–8 | RM0444；HAL / CMSIS 宏 |
+| H5 MCO1 源 | 用 PLLP | **PLL1Q**（Q 可为 1–128） | RM0481；H5 HAL RCC MCO 源选择 |
+| H5 MCO2 的 PLL1P | 误加偶数约束 | 1–128 连续（无偶数限制）；PLL2P 1–128 | RM0481；H5 HAL |
+| H7 MCO1 / MCO2 | 用 DIVP | MCO1 仅 **PLL1Q**（1–128）；MCO2 可选 PLL1P 或 PLL2P | RM0433 / RM0460；H7 HAL `__HAL_RCC_MCO1_CONFIG` 等 |
+| H7 PLL1P | 未约束偶数 | 必须偶数 2–128；H723/H733 允许 1；PLL2P 不要求偶数 | RM0433 / RM0460；H7 HAL |
+| H7 PLL 输出上限 | 误用 VCO 上限（836/960） | 480 MHz（H743 等）；H723/H7RS 按 550 MHz 档 | RM0433 / RM0460 / RM0477 |
+| U5 MCO 源 | 未建模 / 误用 PLLP | 按 PLL1R 建模；P/Q/R 1–128 连续；MCO 分频仅 `/1,/2,/4,/8,/16` | RM0456；U5 HAL `RCC_MCODIV_*`；ST 培训资料（range1 208 MHz） |
+| U5 VCO | 范围不一致 | 128–544 MHz，PLL 输入 4–16，M 1–16，N 4–512 | RM0456 |
+| C0 | 沿用 HAL 的 256/512/1024 | 无 PLL；MCOPRE 3 bit 仅 `/1…/128` | CMSIS `stm32c031xx.h`（3 bit） |
+| F1 | 直通与 PLL 混排 / 把 PLL 分频当寄存器分频 | 无 DIVM/DIVN/DIVP；PLL 输入 `/1` 或 `/2`，倍频 2–16，PLL 输出 ≤72；MCO 选 PLL 固定再 `/2`，MCO 本身无预分频 | RM0008；F1 HAL `RCC_MCO1Config` |
+| 路径 | 直通混入 PLL 结果 | `path=pll` 与 `path=direct` 严格分离 | 工具语义修正（`tests/solver.test.mjs` 覆盖） |
+
+## 2. 逐系列核对表
+
+| Profile | 参考输入 (MHz) | M | N | VCO 频段 (MHz) | MCO 抽头与分频 | MCO 上限 | 文档号 | 置信 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `f103` | 1–24（输入 `/1,/2`） | 1 | 2–16 | 16–72 | 仅 `MCO1`，无预分频，PLL 后固定 `/2` | 50 MHz | RM0008 | 已核实 |
+| `f4` | 1–2 | 2–63 | 50–432 | 100–432 | `MCO1`/`MCO2`，`/1…/5`，PLLP `/2,/4,/6,/8` | 100 MHz | RM0090 | 已核实 |
+| `f411` | 1–2 | 2–63 | 50–432 | 100–432 | 同上 | 100 MHz | RM0383 | 已核实 |
+| `f7` | 1–2 | 2–63 | 50–432 | 100–432 | 同上 | 100 MHz | RM0385 | 已核实 |
+| `l4` | 4–16 | 1–8 | 8–86 | 64–344 | 仅 `MCO1`，PLLR `/2,/4,/6,/8`，MCO `/1,/2,/4,/8,/16` | 80 MHz | RM0351 | 已核实 |
+| `l4p` | 4–16 | 1–8 | 8–86 | 64–344 | 同上 | 120 MHz | RM0432 | 已核实 |
+| `l5` | 4–16 | 1–16 | 8–86 | 64–344 | 仅 `MCO1`，PLLR `/2,/4,/6,/8`，MCO `/1,/2,/4,/8,/16` | 110 MHz | RM0438 | 已核实 |
+| `g0` | 2.66–16 | 1–8 | 8–86 | 64–344 | 仅 `MCO1`，PLLR 整数 2–8，MCOPRE `/1…/128` | 64 MHz | RM0444 | 已核实 |
+| `g0b` | 2.66–16 | 1–8 | 8–86 | 64–344 | `MCO1`/`MCO2`，PLLR/PLLP/PLLQ（2–32/2–8/2–8），MCOPRE `/1…/1024` | 64 MHz | RM0444；CMSIS G0B1 | 已核实 |
+| `g4` | 2.66–16 | 1–16 | 8–127 | 64–344 | 仅 `MCO1`，PLLR `/2,/4,/6,/8`，MCO `/1,/2,/4,/8,/16` | 170 MHz | RM0440 | 已核实 |
+| `wb` | 2.66–16 | 1–8 | 6–127 | 64–344 | 仅 `MCO1`，PLLR 2–8，MCO `/1,/2,/4,/8,/16` | 64 MHz | RM0434 | 已核实 |
+| `wl` | 2.66–16 | 1–8 | 6–127 | 64–344 | 仅 `MCO1`，PLLR/PLLP/PLLQ（2–8/2–32/2–8），MCO `/1,/2,/4,/8,/16` | 48 MHz | RM0453 | 已核实 |
+| `h5` | 1–16 | 1–63 | 4–512 | 150–420 / 192–836 | `MCO1`：PLL1Q（1–128）；`MCO2`：PLL1P（2–128，无偶数限制）或 PLL2P（1–128）；MCO 预分频 1–15 | 100 MHz | RM0481 | 已核实 |
+| `h743` | 1–16 | 1–63 | 4–512 | 150–420 / 192–836 | `MCO1`：PLL1Q（1–128）；`MCO2`：PLL1P（偶数 2–128）或 PLL2P（1–128）；MCO 1–15；PLL 输出 ≤480 | 100 MHz | RM0433 / RM0460 | 已核实 |
+| `h743_960` | 1–16 | 1–63 | 4–512 | 150–420 / 192–960 | 同上，仅 VCOH 上限不同 | 100 MHz | DS12110 Rev10（与 RM0433 的 836 并存） | 已核实（版本差异） |
+| `h723` | 1–16 | 1–63 | 4–512 | 150–420 / 192–836 | 同上，但 PLL1P 允许 `/1`；PLL 输出 ≤550 | 100 MHz | RM0460 | 已核实 |
+| `h7rs` | 1–16 | 1–63 | 4–512 | 150–420 / 192–836 | 同上（MCO1=PLL1Q，MCO2=PLL1P/PLL2P） | 100 MHz | RM0477 | **需复核** |
+| `u5` | 4–16 | 1–16 | 4–512 | 128–544 | 仅 `MCO1`，按 PLL1R（1–128 连续），MCO `/1,/2,/4,/8,/16` | 100 MHz（保守；range1 PLL 可达 208） | RM0456；ST 培训资料 | 已核实（保守上限） |
+| `c0` | 无 PLL | — | — | — | `MCO1`/`MCO2`，无 PLL，MCOPRE `/1…/128` | 48 MHz | RM0490；CMSIS C031 | 已核实 |
+| `custom` | 1–16 | 1–63 | 4–512 | 页面输入（覆盖 192–836） | `/1…/15`，PLL 抽头为偶数 `/2…/128`；VCO 上下限取自页面 | 100 MHz | 用户输入 | 自定义 |
+
+> 表中“MCO 上限”是 profile 中的 `pin.maxOut` 与抽头 `outMax` 的概括值；具体值以 `src/profiles.js` 为准。
+
+## 3. 已知边界与待复核项
+
+1. **H7RS**：`h7rs` 的 RM0477 与 H7 其他子系列在 PLL 输出/MCO 上限上可能存在差异；目前沿用 550 MHz 档的 PLL 输出上限和 100 MHz MCO 上限，标记为 `check`，正式画板前需对照具体型号 DS 与 RM0477。
+2. **H743 VCOH 836 vs 960**：RM0433 给的是 836 MHz，DS12110 Rev10 给到 960 MHz。工具保留 `h743`（836）与 `h743_960`（960）两个 profile，按实际所用文档/器件版本选择。
+3. **子型号近似**：F4、F7、G0、G4、H5、H7 等同组内不同 Flash/封装型号可能对 PLL 输入范围、MCO 源或上限有细微差别。profile 采用组内通用值，并以置信列标出“已核实/需复核”。
+4. **U5 上限**：U5 Range1 的 PLL 输出可达 208 MHz，但 MCO 引脚/分频后的完整限制随电压档变化；本工具对 MCO 上限取保守 100 MHz，不模拟 VOS 切换。
+5. **F1 的参考输入**：F1 的 `refMin..refMax` 按 PLL 输入 1–24 MHz 建模（HSI/2、HSE/2 或 HSE 直入后的一半等），实际还受 HSE 频率与 PREDIV 限制。
+6. **自定义档**：M/N/MCO 分频为通用上限，仅用于没有内置 profile 的型号；VCO 上下限由页面覆盖，未内置子型号专属抽头。
+7. **未建模系统时钟树**：页面主时钟链（SYSCLK→HCLK→PCLK）只做展示；不模拟 PLLI2S/PLLSAI/PLL2/PLL3、总线分频约束、Flash latency、GPIO AF 映射与引脚速度。MCO 引脚复用和 GPIO 速度请按对应型号数据手册另行确认。
+
+## 4. 测试覆盖
+
+`tests/solver.test.mjs`（`npm test`）固化了以下回归点：
+
+- F4/F7 的 MCO 分频仅 `/1…/5`，PLLP 仅 `/2,/4,/6,/8`，且不包含 v8 的 `6.33/7.75/16`。
+- L4/L4+/G4/L5 的 MCO 分频仅 `/1,/2,/4,/8,/16`，PLLR 仅 `/2,/4,/6,/8`。
+- G0 基础型 `/1…/128` 与 G0B1 `/1…/1024`、双 MCO、P/Q/R 抽头。
+- H7 MCO1 仅 PLL1Q；MCO2 的 PLL1P 偶数约束与 PLL2P 无偶数约束；H723 的 PLL1P 允许 `/1`。
+- H5 MCO1 为 PLL1Q，MCO2 的 PLL1P 不要求偶数。
+- F1 仅 MCO1、固定 PLL `/2`、无 MCO 分频。
+- C0 无 PLL，PLL 路径返回空，直通分频 `/1…/128`。
+- U5 PLL1R 1–128 连续与 MCO 分频 `/1,/2,/4,/8,/16`。
+- 直通与 PLL 路径不混排；`evenOnly` 过滤奇数 MCO 分频；自定义 VCO 范围生效；ADS1230 4.9152 MHz 校验。
+- 所有内置 profile 在每个引脚、PLL 路径下返回的候选均通过 `validateCandidate`。

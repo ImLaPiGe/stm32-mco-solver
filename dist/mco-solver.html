@@ -1,0 +1,1974 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>STM32 MCO 时钟求解器</title>
+  <meta name="description" content="Open-source STM32 MCO clock output solver: enumerate legal PLL + MCO prescaler combinations from official STM32 reference manuals and datasheets.">
+  <style>
+:root {
+  color-scheme: light;
+  --bg: #f3f5f8;
+  --panel: #ffffff;
+  --ink: #16202a;
+  --muted: #667587;
+  --line: #dfe6ef;
+  --line-soft: #edf1f6;
+  --accent: #0b7a68;
+  --accent-2: #0e9f86;
+  --accent-soft: #e7f6f2;
+  --warn: #b45309;
+  --warn-soft: #fff5e6;
+  --bad: #b42318;
+  --bad-soft: #fdecea;
+  --good: #087443;
+  --good-soft: #e8f7ef;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body { margin: 0; padding: 0; }
+
+body {
+  background: linear-gradient(180deg, #eaf1f4 0, var(--bg) 260px);
+  color: var(--ink);
+  font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.wrap { max-width: 1180px; margin: 0 auto; padding: 28px 18px 56px; }
+
+.hero-head { padding: 6px 4px 20px; }
+.kicker {
+  display: inline-block; font-size: 12px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--accent); background: var(--accent-soft); border: 1px solid #c6e8df;
+  padding: 3px 10px; border-radius: 999px; font-weight: 700;
+}
+h1 { margin: 12px 0 8px; font-size: clamp(24px, 3.5vw, 34px); line-height: 1.2; letter-spacing: -.02em; }
+.hero-head p { margin: 0; color: var(--muted); max-width: 860px; }
+.hero-head b { color: var(--ink); }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 6px 22px rgba(22, 32, 42, .045);
+  padding: 20px 20px 18px;
+  margin-top: 16px;
+}
+.panel h2 {
+  margin: 0 0 14px; font-size: 16px; line-height: 1.3; font-weight: 750;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.head-meta { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+
+.grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 14px;
+}
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field > label { font-size: 12px; color: var(--muted); font-weight: 600; }
+.field .check { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ink); font-weight: 500; min-height: 36px; }
+.dual { display: flex; gap: 6px; }
+
+select, input[type="number"] {
+  width: 100%; height: 36px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: #fff; color: var(--ink); font: inherit;
+  outline: none; transition: border-color .15s, box-shadow .15s;
+}
+select:focus, input[type="number"]:focus { border-color: var(--accent-2); box-shadow: 0 0 0 3px rgba(14, 159, 134, .13); }
+input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); }
+
+.cons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.cons > span {
+  display: inline-flex; gap: 5px; align-items: baseline;
+  padding: 4px 9px; border-radius: 7px; background: #f4f7fa; border: 1px solid var(--line-soft);
+  font-size: 12px; color: var(--muted); max-width: 100%;
+}
+.cons b { color: var(--ink); font-weight: 650; }
+.cons .warnish { background: var(--warn-soft); border-color: #f5d9ae; }
+
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+button {
+  height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px;
+  background: #fff; color: var(--ink); font: inherit; font-weight: 650; cursor: pointer;
+  transition: background .15s, border-color .15s, transform .05s;
+}
+button:hover { background: #f5f8fb; border-color: #c8d3e0; }
+button:active { transform: translateY(1px); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:hover { background: #096b5b; border-color: #096b5b; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+
+.hint { margin-top: 10px; font-size: 12px; color: var(--muted); }
+.cons + .hint { margin-top: 8px; }
+
+.hero {
+  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.6fr); gap: 16px;
+  align-items: stretch;
+}
+.hero > div:first-child {
+  background: linear-gradient(135deg, #f0faf7, #f7fbfc);
+  border: 1px solid #d5ede6; border-radius: 12px; padding: 16px 18px;
+}
+.hero-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+.hero-value { font-size: clamp(30px, 4vw, 42px); font-weight: 800; line-height: 1.15; letter-spacing: -.02em; margin-top: 2px; }
+.hero-value .u { font-size: 15px; font-weight: 600; color: var(--muted); margin-left: 5px; letter-spacing: 0; }
+.hero-sub { font-size: 12.5px; color: var(--muted); margin-top: 4px; word-break: break-word; }
+
+.metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.metric {
+  border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; background: #fff;
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+}
+.metric span { font-size: 11.5px; color: var(--muted); }
+.metric strong { font-size: 14px; font-weight: 700; word-break: break-word; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.chip {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  border: 1px solid var(--line); background: #fbfcfe; border-radius: 8px; padding: 4px 9px; font-size: 12px;
+}
+.chip span { color: var(--muted); }
+.chip b { color: var(--ink); font-weight: 700; }
+
+.verdict {
+  margin-top: 12px; padding: 9px 12px; border-radius: 9px;
+  border: 1px solid var(--line); background: #f8fafc; font-size: 13px; color: var(--muted);
+}
+.verdict.ok { background: var(--good-soft); border-color: #bfe6d1; color: #14532d; }
+.verdict.warn { background: var(--warn-soft); border-color: #f3d09a; color: #7a3e05; }
+.verdict.bad { background: var(--bad-soft); border-color: #f4b8b2; color: #8c1d15; }
+
+.subchain {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 9px 12px; background: #f6f8fb; border: 1px solid var(--line-soft); border-radius: 9px;
+  font-size: 12.5px; color: var(--muted);
+}
+.sub-title { font-weight: 700; color: var(--ink); margin-right: 4px; }
+.chain-inline b { color: var(--ink); font-family: var(--mono); font-weight: 650; }
+.arrow-inline { color: #9aabbd; }
+
+.flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px 20px; margin-top: 14px; }
+.node {
+  position: relative; min-width: 92px; padding: 9px 11px;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff;
+}
+.node small { display: block; color: var(--muted); font-size: 11px; line-height: 1.3; }
+.node b { display: block; font-family: var(--mono); font-size: 13px; font-weight: 700; margin-top: 2px; white-space: nowrap; }
+.node:not(:last-child)::after {
+  content: "→"; position: absolute; right: -16px; top: 50%; transform: translateY(-50%);
+  color: #9aabbd; font-size: 14px; font-weight: 600;
+}
+.node.dim { opacity: .38; }
+.node.out-node { border-color: #b9e3d8; background: var(--accent-soft); }
+.node.out-node b { color: #075e50; }
+.flow.direct .pll-only { display: none; }
+
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th, td { padding: 8px 9px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line-soft); }
+th { background: #f6f8fb; color: var(--muted); font-size: 11.5px; font-weight: 700; line-height: 1.35; position: sticky; top: 0; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr { cursor: default; }
+#rows tr { cursor: pointer; }
+#rows tr:hover td { background: #f7fbfa; }
+#rows tr.top td { background: #eef9f6; }
+#rows tr.selected td { background: #e3f4ef; box-shadow: inset 0 1px 0 #bfe3d8, inset 0 -1px 0 #bfe3d8; }
+td.num, th.num { text-align: right; font-family: var(--mono); }
+.t-good { color: var(--good); font-weight: 700; }
+.t-warn { color: var(--warn); font-weight: 700; }
+.t-bad { color: var(--bad); font-weight: 700; }
+.t-flag { color: var(--warn); }
+.badge {
+  display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 11px; font-weight: 700;
+  background: #eef3f8; color: #41556a;
+}
+.badge.pll { background: var(--accent-soft); color: #075e50; }
+.badge.direct { background: #eef3f8; color: #41556a; }
+
+.empty { padding: 18px; text-align: center; color: var(--warn); background: var(--warn-soft); border: 1px solid #f3d09a; border-radius: 10px; margin-top: 10px; }
+
+.proof {
+  padding: 10px 12px; background: #f7fafc; border: 1px solid var(--line-soft); border-radius: 9px;
+  font-size: 12.5px; color: #3d4d5e; margin-bottom: 12px;
+}
+.proof b { color: var(--ink); }
+.v-ok { color: var(--good); font-weight: 700; white-space: nowrap; }
+.v-chk { color: var(--warn); font-weight: 700; white-space: nowrap; }
+#libTable td { white-space: normal; vertical-align: top; min-width: 70px; }
+#libTable td:first-child { min-width: 170px; font-weight: 650; }
+#libTable td:nth-child(6), #libTable td:last-child { min-width: 170px; }
+#libTable tbody tr { cursor: default; }
+
+.notes ul { margin: 0; padding-left: 20px; }
+.notes li { margin: 7px 0; color: #334354; }
+.notes b { color: var(--ink); }
+.foot { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
+code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 1px 5px; border-radius: 4px; }
+
+@media (max-width: 900px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hero { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .wrap { padding: 18px 12px 36px; }
+  .panel { padding: 16px 14px 14px; border-radius: 12px; }
+  .grid { grid-template-columns: 1fr; }
+  .metrics { grid-template-columns: 1fr; }
+  .flow { gap: 8px 18px; }
+  .node { min-width: 80px; }
+}
+
+  </style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero-head">
+    <div class="kicker">Open Source · STM32 Clock Tree Solver</div>
+    <h1>STM32 MCO 时钟求解器</h1>
+    <p>按各系列真实的 <b>PLL 参考输入 / VCO 频段 / PLL 抽头分频 / MCO 预分频</b> 约束枚举，直接给出可落到寄存器的 MCO 输出频率与误差。内置 F1 / F4 / F7 / L4 / L4+ / L5 / G0 / G0B / G4 / WB / WL / H5 / H7 / U5 / C0，并支持自定义档。</p>
+  </header>
+
+  <section class="panel">
+    <h2>输入</h2>
+    <div class="grid">
+      <div class="field">
+        <label for="mcu">芯片系列</label>
+        <select id="mcu"></select>
+      </div>
+      <div class="field">
+        <label for="pin">MCO 引脚</label>
+        <select id="pin"></select>
+      </div>
+      <div class="field">
+        <label for="path">输出路径</label>
+        <select id="path">
+          <option value="pll">经 PLL</option>
+          <option value="direct">源直通（仅 MCO 分频）</option>
+        </select>
+      </div>
+      <div class="field" id="tapField" hidden>
+        <label for="pllTap">PLL 抽头</label>
+        <select id="pllTap"></select>
+      </div>
+      <div class="field">
+        <label for="src" id="srcLabel">PLL 输入源频率（MHz）</label>
+        <input id="src" type="number" value="12" step="0.0001" min="0.000001" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label for="ftarget">目标频率（MHz）</label>
+        <input id="ftarget" type="number" value="4.9152" step="0.0001" min="0.000001" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label>约束开关</label>
+        <label class="check"><input id="evenOnly" type="checkbox">仅接受 50% 占空比 MCO 分频</label>
+      </div>
+      <div class="field">
+        <label>ADS1230 校验（可选）</label>
+        <label class="check"><input id="adsCheck" type="checkbox" checked>按 10SPS / ±1Hz 陷波判定</label>
+      </div>
+      <div class="field">
+        <label for="sysclk">SYSCLK（MHz，仅时钟树显示）</label>
+        <input id="sysclk" type="number" value="240" step="0.001" min="0" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label for="ahbdiv">AHB 分频（HPRE）</label>
+        <input id="ahbdiv" type="number" value="2" step="1" min="1" inputmode="numeric">
+      </div>
+      <div class="field">
+        <label for="apbdiv">APB 分频（PPRE）</label>
+        <input id="apbdiv" type="number" value="2" step="1" min="1" inputmode="numeric">
+      </div>
+      <div class="field" id="customVcoWrap" hidden>
+        <label>自定义 VCO 范围（MHz）</label>
+        <div class="dual">
+          <input id="cvcoMin" type="number" value="192" step="1" inputmode="decimal" aria-label="VCO 下限">
+          <input id="cvcoMax" type="number" value="836" step="1" inputmode="decimal" aria-label="VCO 上限">
+        </div>
+      </div>
+    </div>
+    <div class="cons" id="consBox"></div>
+    <div class="toolbar">
+      <button class="primary" id="solveBtn" type="button">求解</button>
+      <button id="copyBtn" type="button">复制选中配置</button>
+      <button id="csvBtn" type="button">导出 CSV</button>
+    </div>
+    <div class="hint" id="inputHint">经 PLL 时填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；源直通时填直接送入 MCO 的时钟频率（例如 SYSCLK）。</div>
+  </section>
+
+  <section class="panel">
+    <h2>最佳方案 <span id="cost" class="head-meta"></span></h2>
+    <div class="hero">
+      <div>
+        <div class="hero-label">MCO 输出</div>
+        <div class="hero-value" id="bestOut">—<span class="u">MHz</span></div>
+        <div class="hero-sub" id="bestSub">等待求解</div>
+      </div>
+      <div class="metrics">
+        <div class="metric"><span>相对误差</span><strong id="bestErr">—</strong></div>
+        <div class="metric"><span>PLL 参考输入</span><strong id="bestRef">—</strong></div>
+        <div class="metric"><span>VCO / 档位</span><strong id="bestVco">—</strong></div>
+        <div class="metric"><span>占空比</span><strong id="bestDuty">—</strong></div>
+      </div>
+    </div>
+    <div class="chips" id="bestChips"></div>
+    <div class="verdict" id="verdict">—</div>
+  </section>
+
+  <section class="panel">
+    <h2>时钟链</h2>
+    <div class="subchain">
+      <span class="sub-title">主时钟（仅显示）</span>
+      <span class="chain-inline">SYSCLK <b id="chainSys">—</b></span>
+      <span class="arrow-inline">→</span>
+      <span class="chain-inline">HCLK <b id="chainHclk">—</b></span>
+      <span class="arrow-inline">→</span>
+      <span class="chain-inline">PCLK <b id="chainPclk">—</b></span>
+    </div>
+    <div class="flow" id="mcoFlow">
+      <div class="node" id="nodeSrc"><small>源频率</small><b id="chSrc">—</b></div>
+      <div class="node pll-only" id="nodePre"><small>÷ 预分频</small><b id="chPre">—</b></div>
+      <div class="node pll-only" id="nodeM"><small>PLLM</small><b id="chM">—</b></div>
+      <div class="node pll-only" id="nodeRef"><small>ref</small><b id="chRef">—</b></div>
+      <div class="node pll-only" id="nodeN"><small>× PLLN</small><b id="chN">—</b></div>
+      <div class="node pll-only" id="nodeVco"><small>VCO</small><b id="chVco">—</b></div>
+      <div class="node pll-only" id="nodeTap"><small id="chTapLabel">PLL ÷</small><b id="chTap">—</b></div>
+      <div class="node pll-only" id="nodePo"><small>PLL 输出</small><b id="chPo">—</b></div>
+      <div class="node" id="nodeK"><small>MCO ÷</small><b id="chK">—</b></div>
+      <div class="node out-node" id="nodeOut"><small>MCO 输出</small><b id="chOut">—</b></div>
+    </div>
+    <div class="hint" id="chainNote">PLL 输出抽头与 MCO 预分频均由求解器枚举；主时钟链不参与本次 MCO 求解。</div>
+  </section>
+
+  <section class="panel">
+    <h2>候选方案 <span id="countText" class="head-meta"></span></h2>
+    <div class="table-wrap">
+      <table id="resultTable">
+        <thead>
+          <tr>
+            <th>#</th><th>路径 / 抽头</th><th>预分频</th><th>M</th><th>Ref<br>MHz</th><th>档位</th>
+            <th>N</th><th>VCO<br>MHz</th><th>PLL÷</th><th>Post÷</th><th>PLL Out<br>MHz</th>
+            <th>MCO÷</th><th>输出<br>MHz</th><th>误差<br>ppm</th><th>占空比 / 备注</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="emptyState" hidden></div>
+    <div class="hint">点击任意一行可选中该方案（用于复制配置）；表格显示前 50 条，CSV 导出最多 200 条。</div>
+  </section>
+
+  <section class="panel">
+    <h2>系列约束与依据 <span id="profileConf" class="head-meta"></span></h2>
+    <div class="proof" id="profileNote">—</div>
+    <div class="table-wrap">
+      <table id="libTable">
+        <thead>
+          <tr>
+            <th>系列 / 型号</th><th>MCO</th><th>PLL Ref</th><th>VCO 频段</th><th>M / N</th>
+            <th>PLL 抽头（分频 / 输出上限）</th><th>MCO 分频</th><th>MCO 上限</th><th>依据</th><th>置信</th>
+          </tr>
+        </thead>
+        <tbody id="libRows"></tbody>
+      </table>
+    </div>
+    <div class="hint">置信：<span class="v-ok">已核实</span> = 已对照 ST 参考手册 / 数据手册 / 官方 HAL 或 CMSIS 头文件；<span class="v-chk">需复核</span> = 仍有子型号或电压档差异，打样前请对照具体型号 RM/DS。</div>
+  </section>
+
+  <section class="panel notes">
+    <h2>建模说明</h2>
+    <ul>
+      <li><b>核心修正（相对旧版 v8）</b>：F4 / F7 的 MCO 预分频只有 /1…/5（旧版的 /6.33、/7.75、/16 并非 MCO 分频）；L4 / L4+ / G4 / WB / L5 的 MCO 分频只有 /1,/2,/4,/8,/16；L4 / L4+ / G4 的 MCO 源是主 PLL 的 <b>R 输出</b>（PLLR 仅 /2,/4,/6,/8），不是 PLLP；G0 / G0B1 的 PLLR/PLLQ 分频为 2–8 连续整数，G0B1 的 MCOPRE 为 4 bit（可到 /1024）。</li>
+      <li><b>H5 / H7 抽头修正</b>：MCO1 的 PLL 源是 <b>PLL1Q</b>（Q 为 1–128），不是 PLLP；MCO2 可选 PLL1P 或 PLL2P。H7 的 PLL1P 必须为偶数 2–128（H723/H733 允许 1），PLL2P 不要求偶数；PLL 输出上限不再误用 VCO 上限（H743 按 480 MHz、H723/H7RS 按 550 MHz 档）。</li>
+      <li><b>F1</b>：没有 DIVM/DIVN/DIVP，只有 PLL 输入 ÷1/÷2、倍频 ×2…×16；MCO 选 PLL 时固定再 ÷2，MCO 本身无预分频。</li>
+      <li><b>路径分离</b>：选择“经 PLL”时只枚举 PLL 路径，选择“源直通”时只枚举直通；不会再在经 PLL 的结果里混入直通方案。</li>
+      <li><b>新增系列</b>：U5（PLL1R 输出、MCO 分频 /1,/2,/4,/8,/16、VCO 128–544 MHz）、L5、C0（无 PLL，仅直通，MCO 分频 /1…/128）、G0B1/G0C1 双 MCO，以及 WB / WL 拆分（WL 的 MCO 可选 PLLRCLK/PLLPCLK/PLLQCLK）。</li>
+      <li><b>未建模</b>：小数分频（fractional PLL）、PLLI2S / PLLSAI / PLL2 / PLL3 的完整系统时钟树、MCO 引脚复用与 GPIO 速度、具体封装的 AF 映射、VOS 电压档对 PLL 上限的影响。结果用于方案筛选，落地前请按对应型号 RM/DS 复核。</li>
+    </ul>
+    <p class="foot">数据来源与逐项核对记录见仓库 <code>docs/VERIFICATION.md</code>；许可证 MIT。</p>
+  </section>
+
+</div>
+<script>
+(() => {
+'use strict';
+/* ===== src/profiles.js ===== */
+/*
+ * STM32 MCO clock profile database.
+ *
+ * Every profile models ONLY the clock path from the selected PLL input / direct
+ * source to the MCO pin.  Parameters were checked against ST reference manuals,
+ * datasheets, and ST's official CMSIS / HAL headers (see docs/VERIFICATION.md).
+ *
+ * Model:
+ *   input      = src / preDiv                 (preDiv: legacy /2 or PREDIV when applicable)
+ *   ref        = input / M                    (PLL reference, must be inside refMin..refMax)
+ *   VCO        = ref * N                      (must be inside one of pll.bands)
+ *   pllOut     = VCO / tapDiv / postDiv       (postDiv is a fixed post-PLL divider, e.g. F1 PLL/2)
+ *   MCO output = pllOut / mcoDiv
+ *
+ * Each MCO pin owns its own mcoDiv set, maxOut, and the list of PLL taps that
+ * can actually be selected by that pin's MCO mux.
+ */
+
+const seq = (a, b) => {
+  const out = [];
+  for (let i = a; i <= b; i++) out.push(i);
+  return out;
+};
+
+const POW2_128 = [1, 2, 4, 8, 16, 32, 64, 128];
+const POW2_1024 = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024];
+const POW2_16 = [1, 2, 4, 8, 16];
+const P2468 = [2, 4, 6, 8];
+const SEQ15 = seq(1, 15);
+const SEQ128 = seq(1, 128);
+
+const evenRange = (a, b) => {
+  const out = [];
+  const start = a % 2 === 0 ? a : a + 1;
+  for (let i = start; i <= b; i += 2) out.push(i);
+  return out;
+};
+
+const MCO1_PA8 = (div, pllSources, maxOut, directNote = 'HSI / HSE / LSE 等') => ({
+  id: 'MCO1',
+  label: 'MCO1',
+  div,
+  maxOut,
+  directNote,
+  pllSources
+});
+
+const onePin = (div, pllSources, maxOut, directNote) => [
+  MCO1_PA8(div, pllSources, maxOut, directNote)
+];
+
+const PROFILES = [
+  {
+    id: 'f103',
+    group: 'STM32F1',
+    label: 'F100 / F102 / F103 / F105 / F107',
+    confidence: 'verified',
+    pll: {
+      refMin: 1,
+      refMax: 24,
+      mMin: 1,
+      mMax: 1,
+      nMin: 2,
+      nMax: 16,
+      preDiv: [1, 2],
+      bands: [{ name: 'PLL', lo: 16, hi: 72 }],
+      preferRef: 1
+    },
+    pins: onePin(
+      [1],
+      [{ key: 'pll', label: 'PLLCLK ÷2（固定）', tap: 'P', div: [1], postDiv: 2, outMax: 72 }],
+      50,
+      'HSI / HSE / PLLCLK÷2（无 MCO 预分频）'
+    ),
+    note: '经 PLL 无 DIVM/DIVN/DIVP：PLL 输入可选 HSE 或 HSE÷2（HSI÷2 同样落到 4 MHz），倍频 ×2…×16；PLL 输出 ≤72 MHz，MCO 选 PLL 时固定再 ÷2，MCO 无预分频。',
+    sources: ['RM0008 §7.3 RCC / Clock tree', 'RM0008 §7.3.2 RCC_CFGR MCO']
+  },
+
+  {
+    id: 'f4',
+    group: 'STM32F4',
+    label: 'F405 / F407 / F415 / F417 / F427 / F437 / F439',
+    confidence: 'verified',
+    pll: {
+      refMin: 1,
+      refMax: 2,
+      mMin: 2,
+      mMax: 63,
+      nMin: 50,
+      nMax: 432,
+      bands: [{ name: 'VCO', lo: 100, hi: 432 }],
+      preferRef: 2
+    },
+    pins: [
+      MCO1_PA8([1, 2, 3, 4, 5],
+        [{ key: 'pll', label: 'PLLCLK（PLLP）', tap: 'P', div: P2468, outMax: 180 }],
+        100, 'HSI / LSE / HSE'),
+      {
+        id: 'MCO2', label: 'MCO2', div: [1, 2, 3, 4, 5], maxOut: 100,
+        directNote: 'SYSCLK / HSE（PLLI2S 未建模）',
+        pllSources: [{ key: 'pll', label: 'PLLCLK（PLLP）', tap: 'P', div: P2468, outMax: 180 }]
+      }
+    ],
+    note: 'MCO1/MCO2 预分频都只有 /1…/5（不是 6.33/7.75/16）；PLLP 只能为 2/4/6/8；VCO 输入推荐 2 MHz（1–2 MHz 合法）；VCO 100–432 MHz。',
+    sources: ['RM0090 §7.3.2 PLLCFGR / RCC_CFGR', 'STM32F4 HAL stm32f4xx_hal_rcc.h']
+  },
+
+  {
+    id: 'f411',
+    group: 'STM32F4',
+    label: 'F401 / F411 / F412 / F413 / F423',
+    confidence: 'verified',
+    pll: {
+      refMin: 1,
+      refMax: 2,
+      mMin: 2,
+      mMax: 63,
+      nMin: 50,
+      nMax: 432,
+      bands: [{ name: 'VCO', lo: 100, hi: 432 }],
+      preferRef: 2
+    },
+    pins: [
+      MCO1_PA8([1, 2, 3, 4, 5],
+        [{ key: 'pll', label: 'PLLCLK（PLLP）', tap: 'P', div: P2468, outMax: 100 }],
+        100, 'HSI / LSE / HSE'),
+      {
+        id: 'MCO2', label: 'MCO2', div: [1, 2, 3, 4, 5], maxOut: 100,
+        directNote: 'SYSCLK / HSE',
+        pllSources: [{ key: 'pll', label: 'PLLCLK（PLLP）', tap: 'P', div: P2468, outMax: 100 }]
+      }
+    ],
+    note: '结构与 F4 相同，PLL 输出上限按 100 MHz 档处理（F401/F411 等具体子型号频率上限不同，详见对应 DS）。',
+    sources: ['RM0383 / RM0402', 'STM32F4 HAL stm32f4xx_hal_rcc.h']
+  },
+
+  {
+    id: 'f7',
+    group: 'STM32F7',
+    label: 'F746 / F767 / F750 / F756 / F769 / F779',
+    confidence: 'verified',
+    pll: {
+      refMin: 1,
+      refMax: 2,
+      mMin: 2,
+      mMax: 63,
+      nMin: 50,
+      nMax: 432,
+      bands: [{ name: 'VCO', lo: 100, hi: 432 }],
+      preferRef: 2
+    },
+    pins: [
+      MCO1_PA8([1, 2, 3, 4, 5],
+        [{ key: 'pll', label: 'PLLCLK（PLLP）', tap: 'P', div: P2468, outMax: 216 }],
+        100, 'HSI / LSE / HSE'),
+      {
+        id: 'MCO2', label: 'MCO2', div: [1, 2, 3, 4, 5], maxOut: 100,
+        directNote: 'SYSCLK / HSE',
+        pllSources: [{ key: 'pll', label: 'PLLCLK（PLLP）', tap: 'P', div: P2468, outMax: 216 }]
+      }
+    ],
+    note: 'PLL 结构与 F4 相同；MCO1/MCO2 分频只有 /1…/5；PLL 输出 ≤216 MHz，MCO ≤100 MHz。',
+    sources: ['RM0385 §8.3.2 PLLCFGR / RCC_CFGR', 'STM32F7 HAL stm32f7xx_hal_rcc.h']
+  },
+
+  {
+    id: 'l4',
+    group: 'STM32L4',
+    label: 'L41x / L42x / L43x / L44x / L45x / L46x / L47x / L48x',
+    confidence: 'verified',
+    pll: {
+      refMin: 4,
+      refMax: 16,
+      mMin: 1,
+      mMax: 8,
+      nMin: 8,
+      nMax: 86,
+      bands: [{ name: 'VCO', lo: 64, hi: 344 }],
+      preferRef: 4
+    },
+    pins: onePin(
+      [1, 2, 4, 8, 16],
+      [{ key: 'pll', label: 'PLLCLK（PLLR）', tap: 'R', div: P2468, outMax: 80 }],
+      80,
+      'MSI / HSI16 / HSE / SYSCLK 等'
+    ),
+    note: 'MCO 只有 MCO1；MCO 源 “Main PLL clock” 是主 PLL 的 R 输出（PLLRCLK），PLLR 只有 /2,/4,/6,/8；MCO 预分频只有 /1,/2,/4,/8,/16（没有 /32…/128）。',
+    sources: ['RM0351 §6.3.2 PLLCFGR / RCC_CFGR', 'STM32L4 HAL stm32l4xx_hal_rcc.h']
+  },
+
+  {
+    id: 'l4p',
+    group: 'STM32L4+',
+    label: 'L4R / L4S / L496 / L497 / L4A6 等 L4+',
+    confidence: 'verified',
+    pll: {
+      refMin: 4,
+      refMax: 16,
+      mMin: 1,
+      mMax: 8,
+      nMin: 8,
+      nMax: 86,
+      bands: [{ name: 'VCO', lo: 64, hi: 344 }],
+      preferRef: 4
+    },
+    pins: onePin(
+      [1, 2, 4, 8, 16],
+      [{ key: 'pll', label: 'PLLCLK（PLLR）', tap: 'R', div: P2468, outMax: 120 }],
+      120,
+      'MSI / HSI16 / HSE / HSI48 / SYSCLK 等'
+    ),
+    note: 'L4+ 主频上限 120 MHz；MCO 仍只有 MCO1，MCO 分频只有 /1,/2,/4,/8,/16；PLLR 为 /2,/4,/6,/8。',
+    sources: ['RM0432 / RM0351', 'STM32L4 HAL stm32l4xx_hal_rcc.h']
+  },
+
+  {
+    id: 'l5',
+    group: 'STM32L5',
+    label: 'L552 / L562',
+    confidence: 'verified',
+    pll: {
+      refMin: 4,
+      refMax: 16,
+      mMin: 1,
+      mMax: 16,
+      nMin: 8,
+      nMax: 86,
+      bands: [{ name: 'VCO', lo: 64, hi: 344 }],
+      preferRef: 4
+    },
+    pins: onePin(
+      [1, 2, 4, 8, 16],
+      [{ key: 'pll', label: 'PLLCLK（PLLR）', tap: 'R', div: P2468, outMax: 110 }],
+      110,
+      'MSI / HSI16 / HSE / SYSCLK 等'
+    ),
+    note: 'L5 有单个 MCO1；PLLM 为 4 bit（1–16）；PLLR 2 bit（/2,/4,/6,/8）；MCO 分频 1/2/4/8/16；输出上限按 110 MHz。',
+    sources: ['RM0438 §7.3.2 PLLCFGR', 'STM32L5 HAL stm32l5xx_hal_rcc.h']
+  },
+
+  {
+    id: 'g0',
+    group: 'STM32G0',
+    label: 'G030 / G031 / G041 / G051 / G061 / G070 / G071 / G081',
+    confidence: 'verified',
+    pll: {
+      refMin: 2.66,
+      refMax: 16,
+      mMin: 1,
+      mMax: 8,
+      nMin: 8,
+      nMax: 86,
+      bands: [{ name: 'VCO', lo: 64, hi: 344 }],
+      preferRef: 4
+    },
+    pins: onePin(
+      POW2_128,
+      [{ key: 'pll', label: 'PLLRCLK', tap: 'R', div: seq(2, 8), outMax: 64 }],
+      64,
+      'SYSCLK / HSI16 / HSI48 / HSE 等'
+    ),
+    note: 'G0x0/G0x1 等单 MCO 型号：MCO 源 PLL 只有 PLLRCLK；MCOPRE 为 3 bit（/1…/128）；PLLR 只有 /2,/4,/6,/8；SYSCLK 上限 64 MHz。',
+    sources: ['RM0444 §5.2.4 PLL / §5.2.15 Clock-out', 'STM32G0 HAL stm32g0xx_hal_rcc.h']
+  },
+
+  {
+    id: 'g0b',
+    group: 'STM32G0',
+    label: 'G0B1 / G0B0 / G0C1',
+    confidence: 'verified',
+    pll: {
+      refMin: 2.66,
+      refMax: 16,
+      mMin: 1,
+      mMax: 8,
+      nMin: 8,
+      nMax: 86,
+      bands: [{ name: 'VCO', lo: 64, hi: 344 }],
+      preferRef: 4
+    },
+    pins: [
+      MCO1_PA8(POW2_1024, [
+        { key: 'pllr', label: 'PLLRCLK', tap: 'R', div: seq(2, 8), outMax: 64 },
+        { key: 'pllp', label: 'PLLPCLK', tap: 'P', div: seq(2, 32), outMax: 122 },
+        { key: 'pllq', label: 'PLLQCLK', tap: 'Q', div: seq(2, 8), outMax: 128 }
+      ], 64, 'SYSCLK / HSI16 / HSI48 / HSE 等'),
+      {
+        id: 'MCO2', label: 'MCO2', div: POW2_1024, maxOut: 64,
+        directNote: 'SYSCLK / HSI16 / HSI48 / HSE 等',
+        pllSources: [
+          { key: 'pllr', label: 'PLLRCLK', tap: 'R', div: seq(2, 8), outMax: 64 },
+          { key: 'pllp', label: 'PLLPCLK', tap: 'P', div: seq(2, 32), outMax: 122 },
+          { key: 'pllq', label: 'PLLQCLK', tap: 'Q', div: seq(2, 8), outMax: 128 }
+        ]
+      }
+    ],
+    note: 'G0B1/G0C1 有 MCO1 与 MCO2，MCO 源可选 PLLRCLK / PLLPCLK / PLLQCLK；MCOPRE/MCO2PRE 为 4 bit（/1…/1024）；PLLP 2–32、Q/R 2–8。MCO 引脚最终输出受 IO 上限约束，本表保守取 64 MHz。',
+    sources: ['RM0444 §5.4.3 RCC_CFGR', 'STM32G0B1 CMSIS stm32g0b1xx.h', 'STM32G0 HAL stm32g0xx_hal_rcc.h']
+  },
+
+  {
+    id: 'g4',
+    group: 'STM32G4',
+    label: 'G431 / G441 / G471 / G474 / G484 / G491 / G4A1',
+    confidence: 'verified',
+    pll: {
+      refMin: 2.66,
+      refMax: 16,
+      mMin: 1,
+      mMax: 16,
+      nMin: 8,
+      nMax: 127,
+      bands: [{ name: 'VCO', lo: 64, hi: 344 }],
+      preferRef: 4
+    },
+    pins: onePin(
+      [1, 2, 4, 8, 16],
+      [{ key: 'pll', label: 'PLLCLK（PLLR）', tap: 'R', div: P2468, outMax: 170 }],
+      170,
+      'SYSCLK / HSI16 / HSI48 / HSE 等'
+    ),
+    note: 'G4 只有单个 MCO；MCO 源 Main PLL clock 即 PLLRCLK，PLLR 只有 /2,/4,/6,/8；MCO 预分频只有 /1,/2,/4,/8,/16；M 1–16、N 8–127、VCO 64–344 MHz。',
+    sources: ['RM0440 §7.2.15 Clock-out / RCC_CFGR', 'STM32G4 CMSIS stm32g474xx.h']
+  },
+
+  {
+    id: 'wb',
+    group: 'STM32WB',
+    label: 'WB55 / WB35 / WB15 / WB5x',
+    confidence: 'verified',
+    pll: {
+      refMin: 2.66,
+      refMax: 16,
+      mMin: 1,
+      mMax: 8,
+      nMin: 6,
+      nMax: 127,
+      bands: [{ name: 'VCO', lo: 64, hi: 344 }],
+      preferRef: 4
+    },
+    pins: onePin(
+      [1, 2, 4, 8, 16],
+      [{ key: 'pll', label: 'PLLCLK（PLLR）', tap: 'R', div: seq(2, 8), outMax: 64 }],
+      64,
+      'SYSCLK / MSI / HSI / HSE / HSI48 等'
+    ),
+    note: 'WB 只有单个 MCO；MCO 源 Main PLL 是 PLLRCLK；PLLR 只有 /2,/4,/6,/8；MCO 分频只有 /1,/2,/4,/8,/16；SYSCLK 上限 64 MHz。',
+    sources: ['RM0434 RCC / Clock-out', 'STM32WB HAL stm32wbxx_hal_rcc.h']
+  },
+
+  {
+    id: 'wl',
+    group: 'STM32WL',
+    label: 'WL55 / WL54 / WLE5 / WL5x',
+    confidence: 'verified',
+    pll: {
+      refMin: 2.66,
+      refMax: 16,
+      mMin: 1,
+      mMax: 8,
+      nMin: 6,
+      nMax: 127,
+      bands: [{ name: 'VCO', lo: 64, hi: 344 }],
+      preferRef: 4
+    },
+    pins: onePin(
+      [1, 2, 4, 8, 16],
+      [
+        { key: 'pllr', label: 'PLLRCLK（Main PLL）', tap: 'R', div: seq(2, 8), outMax: 48 },
+        { key: 'pllp', label: 'PLLPCLK', tap: 'P', div: seq(2, 32), outMax: 48 },
+        { key: 'pllq', label: 'PLLQCLK', tap: 'Q', div: seq(2, 8), outMax: 48 }
+      ],
+      48,
+      'SYSCLK / MSI / HSI / HSE 等'
+    ),
+    note: 'WL 只有单个 MCO，但 MCO 多路器可选 PLLRCLK / PLLPCLK / PLLQCLK；MCO 分频只有 /1,/2,/4,/8,/16；最高工作频率 48 MHz。',
+    sources: ['RM0453 RCC / Clock-out', 'STM32WL HAL stm32wlxx_hal_rcc.h', 'STM32WL CMSIS stm32wl55xx.h']
+  },
+
+  {
+    id: 'h5',
+    group: 'STM32H5',
+    label: 'H503 / H523 / H533 / H562 / H563 / H573',
+    confidence: 'verified',
+    pll: {
+      refMin: 1,
+      refMax: 16,
+      mMin: 1,
+      mMax: 63,
+      nMin: 4,
+      nMax: 512,
+      bands: [
+        { name: 'VCOL', lo: 150, hi: 420, refLo: 1, refHi: 2 },
+        { name: 'VCOH', lo: 192, hi: 836, refLo: 2, refHi: 16 }
+      ],
+      preferRef: 4
+    },
+    pins: [
+      MCO1_PA8(SEQ15, [
+        { key: 'pll1q', label: 'PLL1Q', tap: 'Q', div: SEQ128, outMax: 250 }
+      ], 100, 'HSI / LSE / HSE / HSI48 / CSI'),
+      {
+        id: 'MCO2', label: 'MCO2', div: SEQ15, maxOut: 100,
+        directNote: 'SYSCLK / HSE / CSI / LSI',
+        pllSources: [
+          { key: 'pll1p', label: 'PLL1P', tap: 'P', div: seq(2, 128), outMax: 250 },
+          { key: 'pll2p', label: 'PLL2P', tap: 'P', div: seq(1, 128), outMax: 250 }
+        ]
+      }
+    ],
+    note: 'MCO1 的 PLL 源是 PLL1Q（任意 1–128），不是 PLLP；MCO2 可选 PLL1P（2–128，不要求偶数）或 PLL2P；MCO 预分频 1–15；PLL 输出上限按 250 MHz，VCO 双档 150–420 / 192–836。',
+    sources: ['RM0481 §9.3 RCC / Clock-out', 'STM32H5 HAL stm32h5xx_hal_rcc.h']
+  },
+
+  {
+    id: 'h743',
+    group: 'STM32H7',
+    label: 'H742 / H743 / H753 / H750（RM0433 VCOH 836）',
+    confidence: 'verified',
+    pll: {
+      refMin: 1,
+      refMax: 16,
+      mMin: 1,
+      mMax: 63,
+      nMin: 4,
+      nMax: 512,
+      bands: [
+        { name: 'VCOL', lo: 150, hi: 420, refLo: 1, refHi: 2 },
+        { name: 'VCOH', lo: 192, hi: 836, refLo: 2, refHi: 16 }
+      ],
+      preferRef: 4
+    },
+    pins: [
+      MCO1_PA8(SEQ15, [
+        { key: 'pll1q', label: 'PLL1Q', tap: 'Q', div: SEQ128, outMax: 480 }
+      ], 100, 'HSI / LSE / HSE / HSI48'),
+      {
+        id: 'MCO2', label: 'MCO2', div: SEQ15, maxOut: 100,
+        directNote: 'SYSCLK / HSE',
+        pllSources: [
+          { key: 'pll1p', label: 'PLL1P', tap: 'P', div: evenRange(2, 128), outMax: 480 },
+          { key: 'pll2p', label: 'PLL2P', tap: 'P', div: seq(1, 128), outMax: 480 }
+        ]
+      }
+    ],
+    note: 'H7 的 MCO1 PLL 源是 PLL1Q（1–128），不是 PLL1P；MCO2 可选 PLL1P（PLL1 的 P 必须偶数 2–128）或 PLL2P（PLL2 的 P 不要求偶数）；MCO 预分频 1–15；PLL 输出按 480 MHz 档，MCO ≤100 MHz。',
+    sources: ['RM0433 §8.5.5 PLL1/PLL2/PLL3 / RCC_CFGR', 'DS12110 Rev 10', 'STM32H7 HAL stm32h7xx_hal_rcc.h']
+  },
+
+  {
+    id: 'h743_960',
+    group: 'STM32H7',
+    label: 'H743 / H750（DS12110 VCOH 960）',
+    confidence: 'verified',
+    pll: {
+      refMin: 1,
+      refMax: 16,
+      mMin: 1,
+      mMax: 63,
+      nMin: 4,
+      nMax: 512,
+      bands: [
+        { name: 'VCOL', lo: 150, hi: 420, refLo: 1, refHi: 2 },
+        { name: 'VCOH', lo: 192, hi: 960, refLo: 2, refHi: 16 }
+      ],
+      preferRef: 4
+    },
+    pins: [
+      MCO1_PA8(SEQ15, [
+        { key: 'pll1q', label: 'PLL1Q', tap: 'Q', div: SEQ128, outMax: 480 }
+      ], 100, 'HSI / LSE / HSE / HSI48'),
+      {
+        id: 'MCO2', label: 'MCO2', div: SEQ15, maxOut: 100,
+        directNote: 'SYSCLK / HSE',
+        pllSources: [
+          { key: 'pll1p', label: 'PLL1P', tap: 'P', div: evenRange(2, 128), outMax: 480 },
+          { key: 'pll2p', label: 'PLL2P', tap: 'P', div: seq(1, 128), outMax: 480 }
+        ]
+      }
+    ],
+    note: '与 h743 的唯一差别：VCOH 上限按 DS12110 Rev 10 的 192–960 MHz（480 MHz SYSCLK 需要 VCO 960，RM0433 旧版写 836，ST 社区确认文档冲突）；仍受 PLL 输出 480 MHz 与 MCO ≤100 MHz 约束。',
+    sources: ['DS12110 Rev 10 Table 147 (fvco_out 192–960 MHz)', 'RM0433 §8.5.5', 'ST Community: H743 VCO 836/960 discrepancy']
+  },
+
+  {
+    id: 'h723',
+    group: 'STM32H7',
+    label: 'H723 / H725 / H730 / H733 / H735',
+    confidence: 'verified',
+    pll: {
+      refMin: 1,
+      refMax: 16,
+      mMin: 1,
+      mMax: 63,
+      nMin: 4,
+      nMax: 512,
+      bands: [
+        { name: 'VCOL', lo: 150, hi: 420, refLo: 1, refHi: 2 },
+        { name: 'VCOH', lo: 192, hi: 836, refLo: 2, refHi: 16 }
+      ],
+      preferRef: 4
+    },
+    pins: [
+      MCO1_PA8(SEQ15, [
+        { key: 'pll1q', label: 'PLL1Q', tap: 'Q', div: SEQ128, outMax: 550 }
+      ], 100, 'HSI / LSE / HSE / HSI48'),
+      {
+        id: 'MCO2', label: 'MCO2', div: SEQ15, maxOut: 100,
+        directNote: 'SYSCLK / HSE',
+        pllSources: [
+          { key: 'pll1p', label: 'PLL1P', tap: 'P', div: [1, ...evenRange(2, 128)], outMax: 550 },
+          { key: 'pll2p', label: 'PLL2P', tap: 'P', div: seq(1, 128), outMax: 550 }
+        ]
+      }
+    ],
+    note: 'RM0460 允许 PLL1 DIVP = 1（以及 2–128 的偶数）；MCO1 用 PLL1Q，MCO2 可用 PLL1P / PLL2P；MCO 预分频 1–15；PLL 输出上限 550 MHz。',
+    sources: ['RM0460 §9.3 RCC / PLL', 'STM32H7 HAL stm32h7xx_hal_rcc.h']
+  },
+
+  {
+    id: 'h7rs',
+    group: 'STM32H7',
+    label: 'H7R / H7S（RM0477）',
+    confidence: 'check',
+    pll: {
+      refMin: 1,
+      refMax: 16,
+      mMin: 1,
+      mMax: 63,
+      nMin: 4,
+      nMax: 512,
+      bands: [
+        { name: 'VCOL', lo: 150, hi: 420, refLo: 1, refHi: 2 },
+        { name: 'VCOH', lo: 192, hi: 836, refLo: 2, refHi: 16 }
+      ],
+      preferRef: 4
+    },
+    pins: [
+      MCO1_PA8(SEQ15, [
+        { key: 'pll1q', label: 'PLL1Q', tap: 'Q', div: SEQ128, outMax: 550 }
+      ], 100, 'HSI / LSE / HSE / HSI48'),
+      {
+        id: 'MCO2', label: 'MCO2', div: SEQ15, maxOut: 100,
+        directNote: 'SYSCLK / HSE',
+        pllSources: [
+          { key: 'pll1p', label: 'PLL1P', tap: 'P', div: evenRange(2, 128), outMax: 550 },
+          { key: 'pll2p', label: 'PLL2P', tap: 'P', div: seq(1, 128), outMax: 550 }
+        ]
+      }
+    ],
+    note: 'RM0477 的 H7R/S 沿用 MCO1=PLL1Q、MCO2=PLL1P/PLL2P 结构；MCO 预分频 1–15。部分 PLL 频率上限需按具体 H7R/S 数据手册与电压等级复核。',
+    sources: ['RM0477 §7.5.5 RCC / MCO', 'RM0477 Clock-out capability']
+  },
+
+  {
+    id: 'u5',
+    group: 'STM32U5',
+    label: 'U535 / U545 / U575 / U585 / U59x / U5Fx',
+    confidence: 'verified',
+    pll: {
+      refMin: 4,
+      refMax: 16,
+      mMin: 1,
+      mMax: 16,
+      nMin: 4,
+      nMax: 512,
+      bands: [{ name: 'VCO', lo: 128, hi: 544 }],
+      preferRef: 4
+    },
+    pins: onePin(
+      [1, 2, 4, 8, 16],
+      [{ key: 'pll1r', label: 'PLL1CLK（PLL1R）', tap: 'R', div: SEQ128, outMax: 208 }],
+      100,
+      'SYSCLK / MSIS / HSI16 / HSE / HSI48 / MSIK / LSE / LSI'
+    ),
+    note: 'U5 只有单个 MCO；MCO 预分频仅 /1,/2,/4,/8,/16；PLL 输入 4–16 MHz、VCO 128–544 MHz、M 1–16、N 4–512、P/Q/R 1–128。PLL 输出上限按电压范围 1 的 208 MHz；MCO 上限按 100 MHz 保守处理。',
+    sources: ['RM0456 §11.4.6 PLL / RCC_CFGR1 MCO', 'ST training: STM32U5 Reset and clock controller (PLL outputs 208 MHz in range 1)', 'STM32U5 HAL stm32u5xx_hal_rcc.h']
+  },
+
+  {
+    id: 'c0',
+    group: 'STM32C0',
+    label: 'C011 / C031 / C051 / C071 / C091',
+    confidence: 'verified',
+    pll: null,
+    pins: [
+      MCO1_PA8(POW2_128, [], 48, 'SYSCLK / HSI48 / HSI / HSE / LSI / LSE'),
+      {
+        id: 'MCO2', label: 'MCO2', div: POW2_128, maxOut: 48,
+        directNote: 'SYSCLK / HSI48 / HSI / HSE / LSI / LSE',
+        pllSources: []
+      }
+    ],
+    note: 'STM32C0 没有 PLL，MCO1/MCO2 只能直通时钟源后经 MCOPRE 分频；MCOPRE/MCO2PRE 为 3 bit（/1…/128）；最高 48 MHz。',
+    sources: ['STM32C0 HAL stm32c0xx_hal_rcc.h', 'STM32C031 CMSIS stm32c031xx.h']
+  },
+
+  {
+    id: 'custom',
+    group: '自定义',
+    label: '自定义（按手册填写）',
+    confidence: 'custom',
+    pll: {
+      refMin: 1,
+      refMax: 16,
+      mMin: 1,
+      mMax: 63,
+      nMin: 4,
+      nMax: 512,
+      bands: [{ name: 'VCO', lo: 192, hi: 836 }],
+      preferRef: 4
+    },
+    pins: [
+      MCO1_PA8(SEQ15, [
+        { key: 'pll', label: '自定义 PLL tap', tap: 'P', div: seq(2, 128), parityEven: true, outMax: 1000 }
+      ], 100, '用户自定义'),
+      {
+        id: 'MCO2', label: 'MCO2', div: SEQ15, maxOut: 100,
+        directNote: '用户自定义',
+        pllSources: [
+          { key: 'pll', label: '自定义 PLL tap', tap: 'P', div: seq(2, 128), parityEven: true, outMax: 1000 }
+        ]
+      }
+    ],
+    note: '自定义档：仅 MCO1/MCO2 各一路；页面上的 VCO 上下限会覆盖 bands；M/N/MCO 分频取通用上限，具体按 RM 手动调整。',
+    sources: ['用户输入']
+  }
+];
+
+function findProfile(id) {
+  return PROFILES.find((p) => p.id === id) || PROFILES[0];
+}
+
+function findPin(profile, pinId) {
+  if (!profile || !profile.pins || !profile.pins.length) return null;
+  return profile.pins.find((p) => p.id === pinId) || profile.pins[0];
+}
+
+/* ===== src/solver.js ===== */
+/*
+ * Pure STM32 MCO clock solver.
+ * No DOM / browser dependencies, so it can be imported by Node tests directly.
+ */
+
+function isEvenDuty(d) {
+  return d === 1 || (Number.isInteger(d) && d % 2 === 0);
+}
+
+function dutyText(d) {
+  if (d === 1) return '50%';
+  if (!Number.isInteger(d)) return '非整数分频，占空比不等于 50%';
+  if (d % 2 === 0) return '≈50%';
+  return '奇数分频，非 50%';
+}
+
+function divText(d) {
+  if (Number.isInteger(d)) return String(d);
+  return String(Number(d.toFixed(3)));
+}
+
+function errClass(ppm) {
+  const a = Math.abs(ppm);
+  if (a < 100) return 't-good';
+  if (a < 1000) return 't-warn';
+  return 't-bad';
+}
+
+function formatFreq(x, digits = 6) {
+  if (!Number.isFinite(x)) return '—';
+  return x.toFixed(digits).replace(/\.?0+$/, '') || '0';
+}
+
+function nearestDivs(divs, ideal) {
+  let lo = 0;
+  let hi = divs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (divs[mid] < ideal) lo = mid + 1;
+    else hi = mid;
+  }
+  const out = [];
+  for (let i = Math.max(0, lo - 2); i < Math.min(divs.length, lo + 2); i++) out.push(divs[i]);
+  return out;
+}
+
+function pickBand(pll, ref, vco) {
+  for (const band of pll.bands) {
+    if (band.refLo !== undefined && (ref < band.refLo - 1e-12 || ref > band.refHi + 1e-12)) continue;
+    if (vco < band.lo - 1e-9 || vco > band.hi + 1e-9) continue;
+    return band;
+  }
+  return null;
+}
+
+function compareCandidates(target) {
+  const tol = Math.max(1e-12, Math.abs(target) * 1e-12);
+  return (a, b) => {
+    if (Math.abs(a.err - b.err) > tol) return a.err - b.err;
+    if (a.dutyOk !== b.dutyOk) return a.dutyOk ? -1 : 1;
+    if (a.direct !== b.direct) return a.direct ? -1 : 1;
+    if (!a.direct && !b.direct) {
+      const ra = Math.abs(a.ref - (a.idealRef || 0));
+      const rb = Math.abs(b.ref - (b.idealRef || 0));
+      if (Math.abs(ra - rb) > 1e-9) return ra - rb;
+    }
+    if (a.vco !== b.vco) return a.vco - b.vco;
+    if (a.p !== b.p) return a.p - b.p;
+    return a.k - b.k;
+  };
+}
+
+/**
+ * Enumerate all valid MCO configurations for a profile/pin.
+ *
+ * options:
+ *   pinId       'MCO1' | 'MCO2' (default profile's first pin)
+ *   path        'pll' | 'direct'
+ *   srcF        input frequency before PLL pre-divider, or direct clock frequency (MHz)
+ *   target      desired MCO output (MHz)
+ *   evenOnly    only allow 50% duty MCO prescalers (1 or even)
+ *   tapKey      optional restrict to one pllSource key; 'auto' / undefined = all
+ *   vcoOverride { lo, hi } optional custom VCO range (used by custom profile)
+ *   limit       max kept candidates (default 200)
+ */
+function solveCandidates(profile, options = {}) {
+  const pin = findPin(profile, options.pinId);
+  if (!profile || !pin) return { candidates: [], stats: { excluded: 0, generated: 0, ms: 0 } };
+
+  const srcF = Number(options.srcF);
+  const target = Number(options.target);
+  const limit = Math.max(1, Number(options.limit) || 200);
+  const t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+
+  const empty = () => ({
+    candidates: [],
+    stats: { excluded: 0, generated: 0, ms: 0 }
+  });
+
+  if (!Number.isFinite(srcF) || srcF <= 0 || !Number.isFinite(target) || target <= 0) return empty();
+
+  const evenOnly = !!options.evenOnly;
+  const wantPll = options.path === 'pll';
+  const wantDirect = options.path === 'direct';
+  const pll = profile.pll;
+  if (wantPll && (!pll || !pin.pllSources || !pin.pllSources.length)) {
+    return empty();
+  }
+
+  const list = [];
+  let excluded = 0;
+  let generated = 0;
+  const cmp = compareCandidates(target);
+
+  function pushCand(cand) {
+    cand.err = Math.abs(cand.out - target);
+    cand.ppm = (cand.out - target) / target * 1e6;
+    cand.dutyOk = isEvenDuty(cand.k);
+    generated++;
+    if (list.length >= limit && cmp(cand, list[list.length - 1]) >= 0) return;
+    let i = list.length;
+    while (i > 0 && cmp(list[i - 1], cand) > 0) {
+      if (i < limit) list[i] = list[i - 1];
+      i--;
+    }
+    if (i < limit) list[i] = cand;
+    if (list.length > limit) list.length = limit;
+  }
+
+  /* Direct path: source / MCO prescaler only */
+  if (wantDirect) {
+    for (const k of pin.div) {
+      if (evenOnly && !isEvenDuty(k)) continue;
+      const out = srcF / k;
+      if (out > pin.maxOut + 1e-9) {
+        excluded++;
+        continue;
+      }
+      pushCand({
+        direct: true,
+        m: 1,
+        preDiv: 1,
+        ref: srcF,
+        idealRef: srcF,
+        band: '—',
+        n: 0,
+        vco: 0,
+        tap: '—',
+        tapKey: 'direct',
+        tapLabel: '源直通',
+        p: 1,
+        postDiv: 1,
+        po: srcF,
+        k,
+        out
+      });
+    }
+  }
+
+  /* PLL path */
+  if (wantPll && pll) {
+    const bands = options.vcoOverride && options.vcoOverride.hi > options.vcoOverride.lo
+      ? [{ name: '自定义 VCO', lo: options.vcoOverride.lo, hi: options.vcoOverride.hi }]
+      : pll.bands;
+    const effectivePll = { ...pll, bands };
+    const preDivs = Array.isArray(pll.preDiv) && pll.preDiv.length ? pll.preDiv : [1];
+    const idealRef = Number(pll.preferRef) || 0;
+
+    const sources = pin.pllSources.filter((s) => !options.tapKey || options.tapKey === 'auto' || s.key === options.tapKey);
+
+    for (const preDiv of preDivs) {
+      const preOut = srcF / preDiv;
+      for (let m = pll.mMin; m <= pll.mMax; m++) {
+        const ref = preOut / m;
+        if (ref < pll.refMin - 1e-9 || ref > pll.refMax + 1e-9) continue;
+        for (let n = pll.nMin; n <= pll.nMax; n++) {
+          const vco = ref * n;
+          const band = pickBand(effectivePll, ref, vco);
+          if (!band) continue;
+          for (const src of sources) {
+            const divs = src.div || [];
+            for (const pv of divs) {
+              if (src.parityEven && pv % 2 === 1) continue;
+              const rawOut = vco / pv;
+              if (rawOut > src.outMax + 1e-9) {
+                excluded++;
+                continue;
+              }
+              const postDiv = src.postDiv || 1;
+              const po = rawOut / postDiv;
+              if (!(po > 0)) continue;
+              const idealK = po / target;
+              const ks = nearestDivs(pin.div, idealK);
+              for (const k of ks) {
+                if (evenOnly && !isEvenDuty(k)) continue;
+                const out = po / k;
+                if (out > pin.maxOut + 1e-9) {
+                  excluded++;
+                  continue;
+                }
+                pushCand({
+                  direct: false,
+                  m,
+                  preDiv,
+                  ref,
+                  idealRef,
+                  band: band.name,
+                  n,
+                  vco,
+                  tap: src.tap,
+                  tapKey: src.key,
+                  tapLabel: src.label,
+                  p: pv,
+                  postDiv,
+                  po,
+                  k,
+                  out
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  list.sort(compareCandidates(target));
+  const t1 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  return {
+    candidates: list,
+    pin,
+    stats: { excluded, generated, ms: t1 - t0 }
+  };
+}
+
+/** Validate a candidate against a profile/pin; useful for regression tests. */
+function validateCandidate(profile, pinId, cand) {
+  const pin = findPin(profile, pinId);
+  if (!profile || !pin || !cand) return { ok: false, reasons: ['missing profile/pin/candidate'] };
+  const reasons = [];
+  if (cand.out > pin.maxOut + 1e-9) reasons.push(`out ${cand.out} > MCO max ${pin.maxOut}`);
+  if (!pin.div.includes(cand.k)) reasons.push(`MCO div ${cand.k} not in pin divisor set`);
+  if (cand.dutyOk !== isEvenDuty(cand.k)) reasons.push('dutyOk mismatch');
+  if (Math.abs(cand.out - cand.po / cand.k) > 1e-9) reasons.push('out != po / k');
+  if (cand.direct) {
+    if (cand.tapKey !== 'direct') reasons.push('direct candidate has wrong tapKey');
+    return { ok: reasons.length === 0, reasons };
+  }
+  const pll = profile.pll;
+  if (!pll) {
+    reasons.push('profile has no PLL');
+    return { ok: false, reasons };
+  }
+  const preDivs = pll.preDiv || [1];
+  if (!preDivs.includes(cand.preDiv)) reasons.push(`preDiv ${cand.preDiv} invalid`);
+  if (cand.m < pll.mMin || cand.m > pll.mMax) reasons.push('M out of range');
+  if (cand.n < pll.nMin || cand.n > pll.nMax) reasons.push('N out of range');
+  if (cand.ref < pll.refMin - 1e-9 || cand.ref > pll.refMax + 1e-9) reasons.push('ref out of range');
+  if (Math.abs(cand.vco - cand.ref * cand.n) > 1e-7) reasons.push('vco != ref*n');
+  const band = pickBand(pll, cand.ref, cand.vco);
+  if (!band) reasons.push('VCO not in any band');
+  const src = (pin.pllSources || []).find((s) => s.key === cand.tapKey);
+  if (!src) reasons.push(`tap ${cand.tapKey} not available on ${pin.id}`);
+  else {
+    if (!src.div.includes(cand.p)) reasons.push(`PLL divider ${cand.p} invalid for ${src.key}`);
+    if (src.parityEven && cand.p % 2 === 1) reasons.push('PLL divider parity violation');
+    if (cand.po > src.outMax + 1e-9) reasons.push('PLL output exceeds tap outMax');
+    if (Math.abs(cand.postDiv - (src.postDiv || 1)) > 1e-9) reasons.push('postDiv mismatch');
+  }
+  if (Math.abs(cand.po - cand.vco / cand.p / cand.postDiv) > 1e-9) reasons.push('po != vco/p/postDiv');
+  return { ok: reasons.length === 0, reasons };
+}
+
+function checkAds1230(outMhz) {
+  const ratio = outMhz / 4.9152;
+  const d50 = 50 * (ratio - 1);
+  const d60 = 60 * (ratio - 1);
+  return {
+    dataRate: 10 * ratio,
+    d50,
+    d60,
+    pass: Math.abs(d50) <= 1 && Math.abs(d60) <= 1
+  };
+}
+
+/* ===== src/app.js ===== */
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  profileId: 'h743',
+  pinId: 'MCO1',
+  path: 'pll',
+  tapKey: 'auto',
+  result: null,
+  selectedIndex: 0,
+  profile: null,
+  pin: null,
+  target: 0,
+  srcF: 0
+};
+
+let solveTimer = 0;
+
+function signed(x, d) {
+  return (x >= 0 ? '+' : '') + x.toFixed(d);
+}
+
+function divSummary(divs) {
+  if (!divs || !divs.length) return '—';
+  const arr = [...divs].sort((a, b) => a - b);
+  if (arr.length <= 8) return arr.map(divText).join('/');
+  const contiguous = arr.every((v, i) => i === 0 || Math.abs(v - arr[i - 1] - 1) < 1e-9);
+  if (contiguous) return `${divText(arr[0])}–${divText(arr[arr.length - 1])}`;
+  const even = arr.length > 2 && arr.every((v) => v % 2 === 0);
+  if (even && arr.length >= 6 && Math.abs(arr[1] - arr[0] - 2) < 1e-9) {
+    return `${divText(arr[0])}/${divText(arr[1])}/…/${divText(arr[arr.length - 1])}（偶）`;
+  }
+  return `${arr.slice(0, 6).map(divText).join('/')}…（${arr.length} 项）`;
+}
+
+function badgeHtml(confidence) {
+  if (confidence === 'verified') return '<span class="v-ok">已核实</span>';
+  if (confidence === 'custom') return '<span class="badge">自定义</span>';
+  return '<span class="v-chk">需复核</span>';
+}
+
+function init() {
+  const mcuSel = $('mcu');
+  const groups = [...new Set(PROFILES.map((p) => p.group))];
+  for (const g of groups) {
+    const og = document.createElement('optgroup');
+    og.label = g;
+    for (const p of PROFILES.filter((x) => x.group === g)) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.label;
+      og.appendChild(opt);
+    }
+    mcuSel.appendChild(og);
+  }
+  mcuSel.value = state.profileId;
+
+  fillPins('MCO1');
+  renderLibrary();
+  bindEvents();
+  syncUi();
+  solve();
+}
+
+function fillPins(preferredId) {
+  const p = findProfile($('mcu').value);
+  const pinSel = $('pin');
+  pinSel.textContent = '';
+  for (const pin of p.pins) {
+    const opt = document.createElement('option');
+    opt.value = pin.id;
+    opt.textContent = pin.label;
+    pinSel.appendChild(opt);
+  }
+  if (preferredId && p.pins.some((x) => x.id === preferredId)) pinSel.value = preferredId;
+  state.pinId = pinSel.value;
+}
+
+function currentPath() {
+  return $('path').value;
+}
+
+function syncUi() {
+  const p = findProfile($('mcu').value);
+  state.profile = p;
+
+  /* path availability */
+  const pllOpt = $('path').querySelector('option[value="pll"]');
+  if (!p.pll) {
+    pllOpt.disabled = true;
+    if ($('path').value === 'pll') $('path').value = 'direct';
+  } else {
+    pllOpt.disabled = false;
+  }
+  const path = currentPath();
+  $('srcLabel').textContent = path === 'pll' ? 'PLL 输入源频率（MHz）' : '直通源频率（MHz）';
+  $('inputHint').textContent = path === 'pll'
+    ? '填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；求解器会枚举前置分频 / PLLM，把参考输入压进该档合法范围。'
+    : '填直接送入 MCO 的时钟频率（如 SYSCLK / HSE / HSI / MSI）；求解器只枚举当前引脚的 MCO 预分频。';
+
+  $('customVcoWrap').hidden = p.id !== 'custom';
+  updateTapOptions();
+  renderCons();
+  renderChain();
+}
+
+function updateTapOptions() {
+  const p = findProfile($('mcu').value);
+  const pin = findPin(p, $('pin').value);
+  state.pin = pin;
+  const tapField = $('tapField');
+  const tapSel = $('pllTap');
+  const sources = pin && pin.pllSources ? pin.pllSources : [];
+  const show = p.pll && currentPath() === 'pll' && sources.length > 1;
+  tapField.hidden = !show;
+  if (!show) {
+    state.tapKey = 'auto';
+    tapSel.textContent = '';
+    return;
+  }
+  const prev = state.tapKey || tapSel.value || 'auto';
+  tapSel.textContent = '';
+  const auto = document.createElement('option');
+  auto.value = 'auto';
+  auto.textContent = '自动（在全部合法抽头中选最优）';
+  tapSel.appendChild(auto);
+  for (const s of sources) {
+    const opt = document.createElement('option');
+    opt.value = s.key;
+    opt.textContent = `${s.label}（÷${divSummary(s.div)}，≤${s.outMax} MHz）`;
+    tapSel.appendChild(opt);
+  }
+  tapSel.value = sources.some((s) => s.key === prev) ? prev : 'auto';
+  state.tapKey = tapSel.value;
+}
+
+function renderCons() {
+  const p = findProfile($('mcu').value);
+  const pin = findPin(p, $('pin').value);
+  const box = $('consBox');
+  box.textContent = '';
+  const items = [];
+  items.push(['MCO', p.pins.map((x) => x.id).join(' / ')]);
+  if (p.pll) {
+    const pre = p.pll.preDiv && p.pll.preDiv.length > 1 ? `÷${p.pll.preDiv.join('/')}` : '无';
+    items.push(['前置分频', pre]);
+    items.push(['PLL Ref', `${p.pll.refMin}–${p.pll.refMax} MHz`]);
+    items.push(['PLLM', p.pll.mMin === p.pll.mMax ? String(p.pll.mMin) : `${p.pll.mMin}–${p.pll.mMax}`]);
+    items.push(['PLLN', `${p.pll.nMin}–${p.pll.nMax}`]);
+    items.push(['VCO', p.pll.bands.map((b) => `${b.name} ${b.lo}–${b.hi}`).join(' / ')]);
+    items.push(['本引脚 PLL 抽头', pin.pllSources.map((s) => {
+      const par = s.parityEven ? ' 偶' : '';
+      return `${s.label} ÷${divSummary(s.div)}${par} ≤${s.outMax}`;
+    }).join('；')]);
+  } else {
+    items.push(['PLL', '无（仅直通）']);
+  }
+  items.push([`${pin.id} 分频`, divSummary(pin.div)]);
+  items.push(['MCO ≤', `${pin.maxOut} MHz`]);
+  for (const [k, v] of items) {
+    const span = document.createElement('span');
+    const a = document.createElement('span');
+    a.textContent = k;
+    const b = document.createElement('b');
+    b.textContent = v;
+    span.appendChild(a);
+    span.appendChild(b);
+    box.appendChild(span);
+  }
+  $('profileNote').innerHTML = `<b>${p.group} · ${p.label}</b> — ${p.note}<br><b>依据：</b>${p.sources.join('；')}`;
+  $('profileConf').innerHTML = badgeHtml(p.confidence);
+}
+
+function collectProfileSummary(p) {
+  const pinRows = p.pins.map((pin) => pin.id).join(' / ');
+  const maxOut = [...new Set(p.pins.map((pin) => pin.maxOut))].join(' / ');
+  const divs = [];
+  for (const pin of p.pins) {
+    for (const d of pin.div) if (!divs.includes(d)) divs.push(d);
+  }
+  divs.sort((a, b) => a - b);
+  return { pinRows, maxOut, divs };
+}
+
+function renderLibrary() {
+  const tbody = $('libRows');
+  tbody.textContent = '';
+  for (const p of PROFILES) {
+    const tr = document.createElement('tr');
+    const summary = collectProfileSummary(p);
+    const cells = [];
+    cells.push(`${p.group}\n${p.label}`);
+    cells.push(summary.pinRows);
+    cells.push(p.pll ? `${p.pll.refMin}–${p.pll.refMax}` : '无 PLL');
+    cells.push(p.pll ? p.pll.bands.map((b) => `${b.name}: ${b.lo}–${b.hi}`).join(' / ') : '—');
+    cells.push(p.pll ? `${p.pll.mMin === p.pll.mMax ? p.pll.mMin : p.pll.mMin + '–' + p.pll.mMax} / ${p.pll.nMin}–${p.pll.nMax}` : '—');
+
+    const tapMap = new Map();
+    for (const pin of p.pins) {
+      for (const s of pin.pllSources) {
+        const key = `${s.key}|${s.label}`;
+        if (!tapMap.has(key)) tapMap.set(key, { s, pins: new Set() });
+        tapMap.get(key).pins.add(pin.id);
+      }
+    }
+    const tapText = tapMap.size
+      ? [...tapMap.values()].map(({ s, pins }) => {
+        const par = s.parityEven ? '偶 ' : '';
+        return `${s.label}（${[...pins].join('/')}）：${par}÷${divSummary(s.div)}，≤${s.outMax} MHz${s.postDiv && s.postDiv > 1 ? `，后置 ÷${s.postDiv}` : ''}`;
+      }).join('；')
+      : '—';
+    cells.push(tapText);
+    cells.push(divSummary(summary.divs));
+    cells.push(`${summary.maxOut} MHz`);
+    cells.push(p.sources.join('；'));
+    cells.push('');
+
+    cells.forEach((text, idx) => {
+      const td = document.createElement('td');
+      if (idx === cells.length - 1) td.innerHTML = badgeHtml(p.confidence);
+      else td.textContent = text;
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  }
+}
+
+function readInputs() {
+  const num = (id) => {
+    const v = parseFloat($(id).value);
+    return Number.isFinite(v) ? v : NaN;
+  };
+  return {
+    srcF: num('src'),
+    target: num('ftarget'),
+    evenOnly: $('evenOnly').checked,
+    sysclk: num('sysclk'),
+    ahb: Math.max(1, num('ahbdiv') || 1),
+    apb: Math.max(1, num('apbdiv') || 1),
+    cvcoMin: num('cvcoMin'),
+    cvcoMax: num('cvcoMax')
+  };
+}
+
+function solve() {
+  const p = findProfile($('mcu').value);
+  const pin = findPin(p, $('pin').value);
+  state.profile = p;
+  state.pin = pin;
+  const inp = readInputs();
+  state.target = inp.target;
+  state.srcF = inp.srcF;
+
+  if (!(inp.srcF > 0) || !(inp.target > 0)) {
+    showEmpty('源频率或目标频率不合法。', p, pin);
+    return;
+  }
+  if (currentPath() === 'pll' && !p.pll) {
+    showEmpty('该系列没有 PLL，请选择“源直通”。', p, pin);
+    return;
+  }
+
+  const vcoOverride = p.id === 'custom' && inp.cvcoMin > 0 && inp.cvcoMax > inp.cvcoMin
+    ? { lo: inp.cvcoMin, hi: inp.cvcoMax }
+    : null;
+  const tapKey = $('tapField').hidden ? 'auto' : ($('pllTap').value || 'auto');
+
+  const res = solveCandidates(p, {
+    pinId: pin.id,
+    path: currentPath(),
+    srcF: inp.srcF,
+    target: inp.target,
+    evenOnly: inp.evenOnly,
+    tapKey,
+    vcoOverride,
+    limit: 200
+  });
+  state.result = res;
+  state.selectedIndex = 0;
+
+  const keptForUi = 50;
+  $('cost').textContent = `耗时 ${res.stats.ms.toFixed(0)} ms · 生成 ${res.stats.generated} 组` +
+    (res.stats.excluded ? ` · 过滤越界 ${res.stats.excluded} 组` : '') +
+    (res.stats.generated > keptForUi ? ` · 保留前 ${Math.min(keptForUi, res.candidates.length)} 条` : '');
+
+  if (!res.candidates.length) {
+    showEmpty('没有满足该档全部约束的组合：请检查源频率 / 目标频率、切换“经 PLL / 源直通”，或改选其他系列 / 自定义 VCO 范围。', p, pin);
+    return;
+  }
+
+  renderBest(p, pin, res.candidates[0], inp.target);
+  renderTable(p, pin, res.candidates, inp.target, keptForUi);
+  $('countText').textContent = `显示前 ${Math.min(keptForUi, res.candidates.length)} / ${res.candidates.length} 条（CSV 可导出最多 200 条）`;
+  renderChain(res.candidates[state.selectedIndex], p, pin, inp);
+}
+
+function renderBest(p, pin, b, target) {
+  $('bestOut').innerHTML = `${formatFreq(b.out, 6)}<span class="u">MHz</span>`;
+  if (b.direct) {
+    $('bestSub').textContent = `源直通：${formatFreq(state.srcF, 4)} MHz ÷ ${divText(b.k)} = ${formatFreq(b.out, 6)} MHz`;
+  } else {
+    const pre = b.preDiv !== 1 ? `÷${b.preDiv} → ` : '';
+    $('bestSub').textContent = `${pre}ref ${formatFreq(b.ref, 4)} × ${b.n} = VCO ${formatFreq(b.vco, 3)} MHz ÷ ${divText(b.p)}${b.postDiv > 1 ? ' ÷ ' + b.postDiv : ''} ÷ ${divText(b.k)} MCO`;
+  }
+
+  const ppm = b.ppm;
+  const eCell = $('bestErr');
+  eCell.textContent = `${signed(ppm, 1)} ppm（${signed(ppm / 1e4, 4)}%）`;
+  eCell.className = errClass(ppm);
+  $('bestRef').textContent = b.direct ? '不经 PLL' : `${formatFreq(b.ref, 4)} MHz`;
+  $('bestVco').textContent = b.direct ? '—' : `${formatFreq(b.vco, 3)} MHz / ${b.band}`;
+  $('bestDuty').textContent = dutyText(b.k);
+
+  const box = $('bestChips');
+  box.textContent = '';
+  const chips = b.direct
+    ? [['路径', '源直通'], ['输入源', `${formatFreq(state.srcF, 4)} MHz`], ['MCO 分频', `÷${divText(b.k)}`], ['输出', `${formatFreq(b.out, 6)} MHz`]]
+    : [
+      ['路径', '经 PLL'],
+      ['PLL 抽头', b.tapLabel],
+      ['前置分频', b.preDiv === 1 ? '无' : `÷${b.preDiv}`],
+      ['PLLM', String(b.m)],
+      ['PLLN', String(b.n)],
+      ['PLL 分频', `÷${divText(b.p)}`],
+      ...(b.postDiv > 1 ? [['后置分频', `÷${b.postDiv}`]] : []),
+      ['MCO 分频', `÷${divText(b.k)}`],
+      ['VCO', `${formatFreq(b.vco, 3)} MHz`],
+      ['PLL 输出', `${formatFreq(b.po, 4)} MHz`]
+    ];
+  for (const [k, v] of chips) {
+    const c = document.createElement('span');
+    c.className = 'chip';
+    const l = document.createElement('span');
+    l.textContent = k;
+    const val = document.createElement('b');
+    val.textContent = v;
+    c.appendChild(l);
+    c.appendChild(val);
+    box.appendChild(c);
+  }
+
+  const vd = $('verdict');
+  vd.className = 'verdict';
+  const msgs = [];
+  if (Math.abs(ppm) < 100) msgs.push(`误差 ${signed(ppm, 1)} ppm，优于 ±0.01%`);
+  else if (Math.abs(ppm) < 1000) msgs.push(`误差 ${signed(ppm, 1)} ppm，满足 ±0.1% 口径`);
+  else if (Math.abs(ppm) < 16000) msgs.push(`误差 ${signed(ppm, 1)} ppm，在 ±1.6% 可用范围内`);
+  else msgs.push(`误差 ${signed(ppm, 1)} ppm，超出 ±1.6%，该系列约束下无法逼近目标`);
+
+  if ($('adsCheck').checked) {
+    const ads = checkAds1230(b.out);
+    if (ads.pass) {
+      msgs.push(`ADS1230 数据率 ${formatFreq(ads.dataRate, 4)} SPS，50/60 Hz 陷波偏移 ${signed(ads.d50, 3)} / ${signed(ads.d60, 3)} Hz 在 ±1 Hz 内`);
+    } else {
+      msgs.push(`ADS1230 陷波偏移 50 Hz ${signed(ads.d50, 2)} Hz、60 Hz ${signed(ads.d60, 2)} Hz，超出 ±1 Hz`);
+    }
+  }
+  if (!isEvenDuty(b.k)) {
+    msgs.push(`注意占空比：MCO ÷${divText(b.k)} 为奇数分频，并非 50%`);
+    vd.classList.add('warn');
+  } else if (Math.abs(ppm) < 16000) {
+    vd.classList.add('ok');
+  } else {
+    vd.classList.add('bad');
+  }
+  if (p.confidence !== 'verified') {
+    msgs.push('该系列部分参数需按具体型号 RM/DS 复核');
+    if (!vd.classList.contains('bad')) vd.className = 'verdict warn';
+  }
+  vd.textContent = msgs.join('；') + '。';
+}
+
+function makeRow(cand, idx, target) {
+  const tr = document.createElement('tr');
+  tr.dataset.index = String(idx);
+  const ppm = cand.ppm;
+  const cells = [
+    String(idx + 1),
+    '',
+    cand.direct ? '—' : String(cand.preDiv),
+    cand.direct ? '—' : String(cand.m),
+    cand.direct ? '—' : formatFreq(cand.ref, 4),
+    cand.direct ? '—' : cand.band,
+    cand.direct ? '—' : String(cand.n),
+    cand.direct ? '—' : formatFreq(cand.vco, 3),
+    cand.direct ? '—' : divText(cand.p),
+    cand.direct || cand.postDiv <= 1 ? '—' : `÷${cand.postDiv}`,
+    cand.direct ? '—' : formatFreq(cand.po, 4),
+    `÷${divText(cand.k)}`,
+    formatFreq(cand.out, 6),
+    signed(ppm, 1),
+    ''
+  ];
+  cells.forEach((text, ci) => {
+    const td = document.createElement('td');
+    if (ci === 1) {
+      const b = document.createElement('span');
+      b.className = 'badge ' + (cand.direct ? 'direct' : 'pll');
+      b.textContent = cand.direct ? '源直通' : cand.tapLabel;
+      td.appendChild(b);
+    } else if (ci === 13) {
+      td.textContent = text;
+      td.className = 'num ' + errClass(ppm);
+    } else {
+      td.textContent = text;
+      if ([2, 3, 4, 6, 7, 8, 9, 10, 11, 12].includes(ci)) td.className = 'num';
+    }
+    tr.appendChild(td);
+  });
+  const dutyTd = tr.lastElementChild;
+  dutyTd.textContent = isEvenDuty(cand.k) ? '50% / 偶数' : dutyText(cand.k);
+  if (!isEvenDuty(cand.k)) dutyTd.className = 't-flag';
+  return tr;
+}
+
+function renderTable(p, pin, candidates, target, limit) {
+  const tbody = $('rows');
+  tbody.textContent = '';
+  $('emptyState').hidden = true;
+  const shown = candidates.slice(0, limit);
+  shown.forEach((cand, idx) => {
+    const tr = makeRow(cand, idx, target);
+    if (idx === 0) tr.classList.add('top');
+    if (idx === state.selectedIndex) tr.classList.add('selected');
+    tr.addEventListener('click', () => selectRow(idx));
+    tbody.appendChild(tr);
+  });
+}
+
+function selectRow(idx) {
+  const res = state.result;
+  if (!res || !res.candidates[idx]) return;
+  state.selectedIndex = idx;
+  for (const tr of $('rows').children) {
+    tr.classList.toggle('selected', Number(tr.dataset.index) === idx);
+  }
+  const inp = readInputs();
+  renderChain(res.candidates[idx], state.profile, state.pin, inp);
+}
+
+function showEmpty(msg, p, pin) {
+  state.result = null;
+  state.profile = p || state.profile;
+  state.pin = pin || state.pin;
+  $('rows').textContent = '';
+  const e = $('emptyState');
+  e.hidden = false;
+  e.textContent = msg;
+  $('bestOut').innerHTML = '—<span class="u">MHz</span>';
+  $('bestSub').textContent = '未找到可用组合';
+  $('bestErr').textContent = '—'; $('bestErr').className = '';
+  $('bestRef').textContent = '—'; $('bestVco').textContent = '—'; $('bestDuty').textContent = '—';
+  $('bestChips').textContent = '';
+  const v = $('verdict');
+  v.className = 'verdict warn';
+  v.textContent = msg;
+  $('countText').textContent = '';
+  $('cost').textContent = '';
+  renderChain(null, p || state.profile, pin || state.pin, readInputs());
+}
+
+function renderChain(cand, p, pin, inp) {
+  const sys = inp && Number.isFinite(inp.sysclk) && inp.sysclk > 0 ? inp.sysclk : 0;
+  const ahb = inp && inp.ahb >= 1 ? inp.ahb : 1;
+  const apb = inp && inp.apb >= 1 ? inp.apb : 1;
+  $('chainSys').textContent = sys > 0 ? `${formatFreq(sys, 3)} MHz` : '—';
+  $('chainHclk').textContent = sys > 0 ? `${formatFreq(sys / ahb, 3)} MHz` : '—';
+  $('chainPclk').textContent = sys > 0 ? `${formatFreq(sys / ahb / apb, 3)} MHz` : '—';
+
+  const flow = $('mcoFlow');
+  if (!cand) {
+    flow.classList.remove('direct');
+    for (const id of ['chSrc', 'chPre', 'chM', 'chRef', 'chN', 'chVco', 'chTap', 'chPo', 'chK', 'chOut']) $(id).textContent = '—';
+    $('chTapLabel').textContent = 'PLL ÷';
+    $('chainNote').textContent = '尚无方案：调整输入后点击“求解”。';
+    return;
+  }
+
+  $('chSrc').textContent = `${formatFreq(state.srcF, 4)} MHz`;
+
+  if (cand.direct) {
+    flow.classList.add('direct');
+    $('chK').textContent = `÷${divText(cand.k)}`;
+    $('chOut').textContent = `${formatFreq(cand.out, 6)} MHz`;
+    $('chainNote').textContent = `源直通：${formatFreq(state.srcF, 4)} MHz ÷ ${divText(cand.k)} = ${formatFreq(cand.out, 6)} MHz（MCO ≤ ${pin.maxOut} MHz）。`;
+    return;
+  }
+
+  flow.classList.remove('direct');
+  $('chPre').textContent = `÷${cand.preDiv}`;
+  $('chM').textContent = `÷${cand.m}`;
+  $('chRef').textContent = `${formatFreq(cand.ref, 4)} MHz`;
+  $('chN').textContent = `×${cand.n}`;
+  $('chVco').textContent = `${formatFreq(cand.vco, 3)} MHz`;
+  $('chTapLabel').textContent = `${cand.tapLabel.split('（')[0].trim()} ÷`;
+  $('chTap').textContent = cand.postDiv > 1 ? `÷${divText(cand.p)} → ÷${cand.postDiv}` : `÷${divText(cand.p)}`;
+  $('chPo').textContent = `${formatFreq(cand.po, 4)} MHz`;
+  $('chK').textContent = `÷${divText(cand.k)}`;
+  $('chOut').textContent = `${formatFreq(cand.out, 6)} MHz`;
+  $('chainNote').textContent = `公式：${formatFreq(state.srcF, 4)} MHz${cand.preDiv > 1 ? ' ÷ ' + cand.preDiv : ''} ÷ M ${cand.m} = ref ${formatFreq(cand.ref, 4)} MHz × N ${cand.n} = VCO ${formatFreq(cand.vco, 3)} MHz ÷ ${divText(cand.p)}${cand.postDiv > 1 ? ' ÷ ' + cand.postDiv : ''} = ${formatFreq(cand.po, 4)} MHz（${cand.tapLabel}）÷ MCO ${divText(cand.k)} = ${formatFreq(cand.out, 6)} MHz。`;
+}
+
+function selectedCandidate() {
+  const res = state.result;
+  if (!res || !res.candidates.length) return null;
+  return res.candidates[state.selectedIndex] || res.candidates[0];
+}
+
+function configText() {
+  const p = state.profile || findProfile($('mcu').value);
+  const pin = state.pin || findPin(p, $('pin').value);
+  const c = selectedCandidate();
+  if (!c) return '';
+  const lines = [
+    'STM32 MCO Solver 配置',
+    `系列: ${p.group} / ${p.label}`,
+    `MCO 引脚: ${pin.id}`,
+    `路径: ${c.direct ? '源直通' : '经 PLL'}`,
+    `输入源频率: ${formatFreq(state.srcF, 6)} MHz`,
+    `目标频率: ${formatFreq(state.target, 6)} MHz`,
+    `约束: ${$('evenOnly').checked ? '仅 50% 占空比' : '不限制占空比'}`
+  ];
+  if (c.direct) {
+    lines.push(`MCO 预分频: ÷${divText(c.k)}`, `MCO 输出: ${formatFreq(c.out, 6)} MHz`);
+  } else {
+    lines.push(
+      `PLL 前置分频: ÷${c.preDiv}`,
+      `PLLM: ${c.m}`,
+      `PLL 参考输入 (ref): ${formatFreq(c.ref, 6)} MHz`,
+      `PLLN: ${c.n}`,
+      `VCO: ${formatFreq(c.vco, 6)} MHz (${c.band})`,
+      `PLL 抽头: ${c.tapLabel}，PLL 分频 ÷${divText(c.p)}${c.postDiv > 1 ? `，固定后置 ÷${c.postDiv}` : ''}`,
+      `PLL 输出: ${formatFreq(c.po, 6)} MHz`,
+      `MCO 预分频: ÷${divText(c.k)}`,
+      `MCO 输出: ${formatFreq(c.out, 6)} MHz`
+    );
+  }
+  lines.push(`相对误差: ${signed(c.ppm, 2)} ppm`);
+  lines.push(`占空比: ${dutyText(c.k)}`);
+  if ($('adsCheck').checked) {
+    const a = checkAds1230(c.out);
+    lines.push(`ADS1230: ${formatFreq(a.dataRate, 4)} SPS，50Hz 偏移 ${signed(a.d50, 3)} Hz，60Hz 偏移 ${signed(a.d60, 3)} Hz，${a.pass ? '通过 ±1Hz' : '超出 ±1Hz'}`);
+  }
+  lines.push('注意: 仅 MCO 路径参数；落地前按对应型号 RM/DS 核对 AF 映射、GPIO 速度与完整时钟树。');
+  return lines.join('\n');
+}
+
+async function copyConfig() {
+  const txt = configText();
+  if (!txt) return;
+  const btn = $('copyBtn');
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(txt);
+    else {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    const old = btn.textContent;
+    btn.textContent = '已复制 ✓';
+    setTimeout(() => { btn.textContent = old; }, 1400);
+  } catch (e) {
+    btn.textContent = '复制失败';
+    setTimeout(() => { btn.textContent = '复制选中配置'; }, 1400);
+  }
+}
+
+function csvEscape(v) {
+  const s = String(v ?? '');
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function exportCsv() {
+  const res = state.result;
+  if (!res || !res.candidates.length) return;
+  const p = state.profile;
+  const pin = state.pin;
+  const header = [
+    'profile', 'pin', 'path', 'preDiv', 'M', 'ref_MHz', 'band', 'N', 'VCO_MHz', 'tapKey', 'tapLabel',
+    'pllDiv', 'postDiv', 'pllOut_MHz', 'mcoDiv', 'out_MHz', 'error_ppm', 'duty_ok', 'duty_note'
+  ];
+  const lines = [header.join(',')];
+  for (const c of res.candidates) {
+    lines.push([
+      p.id, pin.id, c.direct ? 'direct' : 'pll', c.direct ? '' : c.preDiv, c.direct ? '' : c.m,
+      c.direct ? '' : c.ref.toFixed(6), c.direct ? '' : c.band, c.direct ? '' : c.n,
+      c.direct ? '' : c.vco.toFixed(6), c.tapKey, c.tapLabel, c.direct ? '' : c.p, c.direct ? '' : c.postDiv,
+      c.direct ? '' : c.po.toFixed(6), c.k, c.out.toFixed(8), c.ppm.toFixed(3),
+      c.dutyOk ? '1' : '0', dutyText(c.k)
+    ].map(csvEscape).join(','));
+  }
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `mco-${p.id}-${pin.id}-${formatFreq(state.target, 4)}MHz.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function bindEvents() {
+  $('mcu').addEventListener('change', () => {
+    state.profileId = $('mcu').value;
+    state.tapKey = 'auto';
+    fillPins($('pin').value);
+    syncUi();
+    solve();
+  });
+  $('pin').addEventListener('change', () => {
+    state.pinId = $('pin').value;
+    state.tapKey = 'auto';
+    syncUi();
+    solve();
+  });
+  $('path').addEventListener('change', () => {
+    state.path = $('path').value;
+    state.tapKey = 'auto';
+    syncUi();
+    solve();
+  });
+  $('pllTap').addEventListener('change', () => {
+    state.tapKey = $('pllTap').value;
+    solve();
+  });
+  $('evenOnly').addEventListener('change', solve);
+  $('adsCheck').addEventListener('change', solve);
+
+  for (const id of ['src', 'ftarget', 'sysclk', 'ahbdiv', 'apbdiv', 'cvcoMin', 'cvcoMax']) {
+    $(id).addEventListener('input', () => {
+      clearTimeout(solveTimer);
+      solveTimer = setTimeout(solve, 120);
+    });
+  }
+  $('solveBtn').addEventListener('click', solve);
+  $('copyBtn').addEventListener('click', copyConfig);
+  $('csvBtn').addEventListener('click', exportCsv);
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();
+})();
+  </script>
+</body>
+</html>

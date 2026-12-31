@@ -1,0 +1,285 @@
+/*
+ * Pure STM32 MCO clock solver.
+ * No DOM / browser dependencies, so it can be imported by Node tests directly.
+ */
+import { findPin } from './profiles.js';
+
+export function isEvenDuty(d) {
+  return d === 1 || (Number.isInteger(d) && d % 2 === 0);
+}
+
+export function dutyText(d) {
+  if (d === 1) return '50%';
+  if (!Number.isInteger(d)) return '非整数分频，占空比不等于 50%';
+  if (d % 2 === 0) return '≈50%';
+  return '奇数分频，非 50%';
+}
+
+export function divText(d) {
+  if (Number.isInteger(d)) return String(d);
+  return String(Number(d.toFixed(3)));
+}
+
+export function errClass(ppm) {
+  const a = Math.abs(ppm);
+  if (a < 100) return 't-good';
+  if (a < 1000) return 't-warn';
+  return 't-bad';
+}
+
+export function formatFreq(x, digits = 6) {
+  if (!Number.isFinite(x)) return '—';
+  return x.toFixed(digits).replace(/\.?0+$/, '') || '0';
+}
+
+export function nearestDivs(divs, ideal) {
+  let lo = 0;
+  let hi = divs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (divs[mid] < ideal) lo = mid + 1;
+    else hi = mid;
+  }
+  const out = [];
+  for (let i = Math.max(0, lo - 2); i < Math.min(divs.length, lo + 2); i++) out.push(divs[i]);
+  return out;
+}
+
+function pickBand(pll, ref, vco) {
+  for (const band of pll.bands) {
+    if (band.refLo !== undefined && (ref < band.refLo - 1e-12 || ref > band.refHi + 1e-12)) continue;
+    if (vco < band.lo - 1e-9 || vco > band.hi + 1e-9) continue;
+    return band;
+  }
+  return null;
+}
+
+function compareCandidates(target) {
+  const tol = Math.max(1e-12, Math.abs(target) * 1e-12);
+  return (a, b) => {
+    if (Math.abs(a.err - b.err) > tol) return a.err - b.err;
+    if (a.dutyOk !== b.dutyOk) return a.dutyOk ? -1 : 1;
+    if (a.direct !== b.direct) return a.direct ? -1 : 1;
+    if (!a.direct && !b.direct) {
+      const ra = Math.abs(a.ref - (a.idealRef || 0));
+      const rb = Math.abs(b.ref - (b.idealRef || 0));
+      if (Math.abs(ra - rb) > 1e-9) return ra - rb;
+    }
+    if (a.vco !== b.vco) return a.vco - b.vco;
+    if (a.p !== b.p) return a.p - b.p;
+    return a.k - b.k;
+  };
+}
+
+/**
+ * Enumerate all valid MCO configurations for a profile/pin.
+ *
+ * options:
+ *   pinId       'MCO1' | 'MCO2' (default profile's first pin)
+ *   path        'pll' | 'direct'
+ *   srcF        input frequency before PLL pre-divider, or direct clock frequency (MHz)
+ *   target      desired MCO output (MHz)
+ *   evenOnly    only allow 50% duty MCO prescalers (1 or even)
+ *   tapKey      optional restrict to one pllSource key; 'auto' / undefined = all
+ *   vcoOverride { lo, hi } optional custom VCO range (used by custom profile)
+ *   limit       max kept candidates (default 200)
+ */
+export function solveCandidates(profile, options = {}) {
+  const pin = findPin(profile, options.pinId);
+  if (!profile || !pin) return { candidates: [], stats: { excluded: 0, generated: 0, ms: 0 } };
+
+  const srcF = Number(options.srcF);
+  const target = Number(options.target);
+  const limit = Math.max(1, Number(options.limit) || 200);
+  const t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+
+  const empty = () => ({
+    candidates: [],
+    stats: { excluded: 0, generated: 0, ms: 0 }
+  });
+
+  if (!Number.isFinite(srcF) || srcF <= 0 || !Number.isFinite(target) || target <= 0) return empty();
+
+  const evenOnly = !!options.evenOnly;
+  const wantPll = options.path === 'pll';
+  const wantDirect = options.path === 'direct';
+  const pll = profile.pll;
+  if (wantPll && (!pll || !pin.pllSources || !pin.pllSources.length)) {
+    return empty();
+  }
+
+  const list = [];
+  let excluded = 0;
+  let generated = 0;
+  const cmp = compareCandidates(target);
+
+  function pushCand(cand) {
+    cand.err = Math.abs(cand.out - target);
+    cand.ppm = (cand.out - target) / target * 1e6;
+    cand.dutyOk = isEvenDuty(cand.k);
+    generated++;
+    if (list.length >= limit && cmp(cand, list[list.length - 1]) >= 0) return;
+    let i = list.length;
+    while (i > 0 && cmp(list[i - 1], cand) > 0) {
+      if (i < limit) list[i] = list[i - 1];
+      i--;
+    }
+    if (i < limit) list[i] = cand;
+    if (list.length > limit) list.length = limit;
+  }
+
+  /* Direct path: source / MCO prescaler only */
+  if (wantDirect) {
+    for (const k of pin.div) {
+      if (evenOnly && !isEvenDuty(k)) continue;
+      const out = srcF / k;
+      if (out > pin.maxOut + 1e-9) {
+        excluded++;
+        continue;
+      }
+      pushCand({
+        direct: true,
+        m: 1,
+        preDiv: 1,
+        ref: srcF,
+        idealRef: srcF,
+        band: '—',
+        n: 0,
+        vco: 0,
+        tap: '—',
+        tapKey: 'direct',
+        tapLabel: '源直通',
+        p: 1,
+        postDiv: 1,
+        po: srcF,
+        k,
+        out
+      });
+    }
+  }
+
+  /* PLL path */
+  if (wantPll && pll) {
+    const bands = options.vcoOverride && options.vcoOverride.hi > options.vcoOverride.lo
+      ? [{ name: '自定义 VCO', lo: options.vcoOverride.lo, hi: options.vcoOverride.hi }]
+      : pll.bands;
+    const effectivePll = { ...pll, bands };
+    const preDivs = Array.isArray(pll.preDiv) && pll.preDiv.length ? pll.preDiv : [1];
+    const idealRef = Number(pll.preferRef) || 0;
+
+    const sources = pin.pllSources.filter((s) => !options.tapKey || options.tapKey === 'auto' || s.key === options.tapKey);
+
+    for (const preDiv of preDivs) {
+      const preOut = srcF / preDiv;
+      for (let m = pll.mMin; m <= pll.mMax; m++) {
+        const ref = preOut / m;
+        if (ref < pll.refMin - 1e-9 || ref > pll.refMax + 1e-9) continue;
+        for (let n = pll.nMin; n <= pll.nMax; n++) {
+          const vco = ref * n;
+          const band = pickBand(effectivePll, ref, vco);
+          if (!band) continue;
+          for (const src of sources) {
+            const divs = src.div || [];
+            for (const pv of divs) {
+              if (src.parityEven && pv % 2 === 1) continue;
+              const rawOut = vco / pv;
+              if (rawOut > src.outMax + 1e-9) {
+                excluded++;
+                continue;
+              }
+              const postDiv = src.postDiv || 1;
+              const po = rawOut / postDiv;
+              if (!(po > 0)) continue;
+              const idealK = po / target;
+              const ks = nearestDivs(pin.div, idealK);
+              for (const k of ks) {
+                if (evenOnly && !isEvenDuty(k)) continue;
+                const out = po / k;
+                if (out > pin.maxOut + 1e-9) {
+                  excluded++;
+                  continue;
+                }
+                pushCand({
+                  direct: false,
+                  m,
+                  preDiv,
+                  ref,
+                  idealRef,
+                  band: band.name,
+                  n,
+                  vco,
+                  tap: src.tap,
+                  tapKey: src.key,
+                  tapLabel: src.label,
+                  p: pv,
+                  postDiv,
+                  po,
+                  k,
+                  out
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  list.sort(compareCandidates(target));
+  const t1 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  return {
+    candidates: list,
+    pin,
+    stats: { excluded, generated, ms: t1 - t0 }
+  };
+}
+
+/** Validate a candidate against a profile/pin; useful for regression tests. */
+export function validateCandidate(profile, pinId, cand) {
+  const pin = findPin(profile, pinId);
+  if (!profile || !pin || !cand) return { ok: false, reasons: ['missing profile/pin/candidate'] };
+  const reasons = [];
+  if (cand.out > pin.maxOut + 1e-9) reasons.push(`out ${cand.out} > MCO max ${pin.maxOut}`);
+  if (!pin.div.includes(cand.k)) reasons.push(`MCO div ${cand.k} not in pin divisor set`);
+  if (cand.dutyOk !== isEvenDuty(cand.k)) reasons.push('dutyOk mismatch');
+  if (Math.abs(cand.out - cand.po / cand.k) > 1e-9) reasons.push('out != po / k');
+  if (cand.direct) {
+    if (cand.tapKey !== 'direct') reasons.push('direct candidate has wrong tapKey');
+    return { ok: reasons.length === 0, reasons };
+  }
+  const pll = profile.pll;
+  if (!pll) {
+    reasons.push('profile has no PLL');
+    return { ok: false, reasons };
+  }
+  const preDivs = pll.preDiv || [1];
+  if (!preDivs.includes(cand.preDiv)) reasons.push(`preDiv ${cand.preDiv} invalid`);
+  if (cand.m < pll.mMin || cand.m > pll.mMax) reasons.push('M out of range');
+  if (cand.n < pll.nMin || cand.n > pll.nMax) reasons.push('N out of range');
+  if (cand.ref < pll.refMin - 1e-9 || cand.ref > pll.refMax + 1e-9) reasons.push('ref out of range');
+  if (Math.abs(cand.vco - cand.ref * cand.n) > 1e-7) reasons.push('vco != ref*n');
+  const band = pickBand(pll, cand.ref, cand.vco);
+  if (!band) reasons.push('VCO not in any band');
+  const src = (pin.pllSources || []).find((s) => s.key === cand.tapKey);
+  if (!src) reasons.push(`tap ${cand.tapKey} not available on ${pin.id}`);
+  else {
+    if (!src.div.includes(cand.p)) reasons.push(`PLL divider ${cand.p} invalid for ${src.key}`);
+    if (src.parityEven && cand.p % 2 === 1) reasons.push('PLL divider parity violation');
+    if (cand.po > src.outMax + 1e-9) reasons.push('PLL output exceeds tap outMax');
+    if (Math.abs(cand.postDiv - (src.postDiv || 1)) > 1e-9) reasons.push('postDiv mismatch');
+  }
+  if (Math.abs(cand.po - cand.vco / cand.p / cand.postDiv) > 1e-9) reasons.push('po != vco/p/postDiv');
+  return { ok: reasons.length === 0, reasons };
+}
+
+export function checkAds1230(outMhz) {
+  const ratio = outMhz / 4.9152;
+  const d50 = 50 * (ratio - 1);
+  const d60 = 60 * (ratio - 1);
+  return {
+    dataRate: 10 * ratio,
+    d50,
+    d60,
+    pass: Math.abs(d50) <= 1 && Math.abs(d60) <= 1
+  };
+}

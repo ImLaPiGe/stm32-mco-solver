@@ -1,0 +1,13 @@
+{
+  "name": "stm32-mco-solver",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Open-source STM32 MCO clock output solver (single-file web app, no runtime dependencies).",
+  "scripts": {
+    "test": "node --test tests/solver.test.mjs",
+    "build": "node scripts/build.mjs",
+    "serve": "node scripts/serve.mjs"
+  },
+  "license": "MIT"
+}

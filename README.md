@@ -1,0 +1,112 @@
+# STM32 MCO 时钟求解器
+
+**Open-source STM32 MCO clock output solver** — a zero-dependency, single-file web app that enumerates legal PLL + MCO prescaler combinations from official STM32 reference manuals, datasheets, and ST HAL/CMSIS headers.
+
+一个零运行时依赖、可离线打开的单文件网页工具：根据 STM32 各系列真实的 **PLL 参考输入 / VCO 频段 / PLL 抽头分频 / MCO 预分频** 约束，枚举并推荐可落到寄存器的 MCO 输出频率与误差。它是旧版 `MCO时钟求解器-v8.html` 的开源重构版（v9），修正了旧版多处建模错误，并把芯片约束整理成了可测试的 profile 数据库。
+
+> 界面语言为中文；核心求解器是纯函数 ES Module，可直接被 Node 测试或脚本复用。
+
+## 特性
+
+- **20 个 profile**：F1 / F4（F405 系、F401 系）/ F7 / L4 / L4+ / L5 / G0（基础型、G0B1/G0C1）/ G4 / WB / WL / H5 / H7（H743、H743 960 MHz 档、H723、H7RS）/ U5 / C0 / 自定义。
+- **路径严格分离**：`经 PLL` 只枚举 PLL 路径；`源直通` 只枚举 MCO 预分频，不会混入另一条路径。
+- **按引脚建模**：每个 MCO 引脚独立的 MCO 预分频集合、输出上限和可选 PLL 抽头（如 H7 的 MCO1 仅 `PLL1Q`，MCO2 可选 `PLL1P`（偶数）/`PLL2P`）。
+- **约束可视化**：显示当前档位的参考输入范围、PLLM/PLLN、VCO 档位、抽头分频与输出上限；枚举越界组合会被过滤。
+- **结果与时钟链**：最佳方案、误差 ppm、占空比提示、ADS1230（4.9152 MHz / 10 SPS / ±1 Hz 陷波）校验、可点击的候选表、复制配置文本、CSV 导出。
+- **可测试**：`npm test` 覆盖各系列约束与回归点；`npm run build` 生成可 `file://` 直接打开的单文件 `dist/mco-solver.html`。
+
+## 快速开始
+
+### 直接使用（离线）
+
+打开 `dist/mco-solver.html` 即可（样式与脚本已全部内联，无需服务器）。
+
+### 开发 / 源码运行
+
+源码使用 ES Modules，直接双击根目录 `index.html` 在部分浏览器会因 `file://` 模块跨域限制失败，请用本地静态服务器：
+
+```bash
+npm run serve          # http://127.0.0.1:5173/
+# 或任意静态服务器，例如 npx serve .
+```
+
+### 测试与构建
+
+```bash
+npm test               # node --test tests/solver.test.mjs
+npm run build          # 生成 dist/mco-solver.html
+```
+
+要求 Node.js 18+（推荐 20+）。项目没有 npm 运行时依赖，无需 `npm install`。
+
+## 目录结构
+
+```text
+index.html                 开发入口（ES Module）
+src/
+  profiles.js              芯片约束数据库（20 个 profile）
+  solver.js                纯函数求解器 + 候选校验 + ADS1230 校验
+  app.js                   UI 逻辑（输入、最佳方案、时钟链、候选表、导出）
+  styles.css               页面样式
+scripts/
+  build.mjs                内联打包为 dist/mco-solver.html
+  serve.mjs                本地预览服务器
+tests/
+  solver.test.mjs          求解器回归测试
+dist/
+  mco-solver.html          单文件发布产物（构建生成）
+docs/
+  VERIFICATION.md          官方资料核对记录与已知边界
+.github/workflows/ci.yml   CI：测试 + 构建
+```
+
+## 相对 v8 的主要修正
+
+- **F4 / F7**：MCO 预分频只有 `/1…/5`；旧版的 `/6.33`、`/7.75`、`/16` 并非 MCO 分频。PLLP 为 `/2,/4,/6,/8`。
+- **L4 / L4+ / G4**：MCO 源是主 PLL 的 **R 输出**（不是 PLLP）；PLLR 仅 `/2,/4,/6,/8`；MCO 分频仅 `/1,/2,/4,/8,/16`（旧版的 `/32,/64,/128` 是错的）。
+- **L5 / U5**：MCO 分频仅 `/1,/2,/4,/8,/16`；U5 的 MCO 源按 PLL1R 建模（PLL 输出分频 1–128 连续），PLL 输出上限按 208 MHz / range1 处理并保守限制 MCO。
+- **G0 / G0B1**：G0 基础型仅单 MCO、MCOPRE `/1…/128`；G0B1/G0C1 双 MCO、MCOPRE 4 bit 可到 `/1024`，PLL 抽头可选 P/Q/R。
+- **H5 / H7**：MCO1 的 PLL 源是 **PLL1Q**（不是 PLLP）；MCO2 可选 PLL1P 或 PLL2P；H7 的 PLL1P 必须偶数 2–128（H723/H733 允许 1），PLL2P 不要求偶数；PLL 输出上限不再误用 VCO 上限。
+- **F1**：无 DIVM/DIVN/DIVP，仅 PLL 输入 `/1`、`/2`、倍频 2–16；选 PLL 时 MCO 固定再 `/2`，MCO 本身无预分频。
+- **C0**：无 PLL，仅直通，MCOPRE 3 bit `/1…/128`（不支持 HAL 中的 256/512/1024）。
+- **WB / WL 拆分**：WB 仅 PLLRCLK；WL 可选 PLLRCLK / PLLPCLK / PLLQCLK。
+- **路径分离**：选择路径后不再把直通方案混进 PLL 结果。
+
+完整逐项核对与已知限制见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
+
+## 支持的系列
+
+| 分组 | Profile | MCO | PLL 参考输入 | VCO (MHz) | 备注 |
+| --- | --- | --- | --- | --- | --- |
+| STM32F1 | F100/F102/F103/F105/F107 | MCO1 | 1–24 MHz | 16–72 | 预分频 `/1,/2`，MCO 固定 `/2` |
+| STM32F4 | F405/407/415/417/427/437/439 | MCO1/MCO2 | 1–2 MHz | 100–432 | MCO `/1…/5` |
+| STM32F4 | F401/411/412/413/423 | MCO1/MCO2 | 1–2 MHz | 100–432 | 同上 |
+| STM32F7 | F746/767/750/756/769/779 | MCO1/MCO2 | 1–2 MHz | 100–432 | MCO `/1…/5` |
+| STM32L4 | L41x–L48x | MCO1 | 4–16 MHz | 64–344 | MCO `/1,/2,/4,/8,/16` |
+| STM32L4+ | L4R/S/L496/L497/L4A6 | MCO1 | 4–16 MHz | 64–344 | 同上 |
+| STM32L5 | L552/L562 | MCO1 | 4–16 MHz | 64–344 | 同上 |
+| STM32G0 | G030/031/041/051/061/070/071/081 | MCO1 | 2.66–16 MHz | 64–344 | MCOPRE `/1…/128` |
+| STM32G0 | G0B1/G0B0/G0C1 | MCO1/MCO2 | 2.66–16 MHz | 64–344 | MCOPRE `/1…/1024` |
+| STM32G4 | G431/441/471/474/484/491/G4A1 | MCO1 | 2.66–16 MHz | 64–344 | MCO `/1,/2,/4,/8,/16` |
+| STM32WB | WB55/35/15/WB5x | MCO1 | 2.66–16 MHz | 64–344 | MCO 源 PLLRCLK |
+| STM32WL | WL55/54/WLE5/WL5x | MCO1 | 2.66–16 MHz | 64–344 | 可选 P/Q/R |
+| STM32H5 | H503/523/533/562/563/573 | MCO1/MCO2 | 1–16 MHz | 150–420 / 192–836 | MCO1=PLL1Q；MCO2=PLL1P/PLL2P |
+| STM32H7 | H742/H743/H753/H750（RM0433 VCOH 836） | MCO1/MCO2 | 1–16 MHz | 150–420 / 192–836 | PLL 输出上限 480 MHz |
+| STM32H7 | H743/H750（DS12110 VCOH 960） | MCO1/MCO2 | 1–16 MHz | 150–420 / 192–960 | 与上一档并存，按所用 DS 选择 |
+| STM32H7 | H723/H725/H730/H733/H735 | MCO1/MCO2 | 1–16 MHz | 150–420 / 192–836 | PLL1P 允许 `/1`，PLL 输出上限 550 MHz |
+| STM32H7 | H7R/H7S（RM0477） | MCO1/MCO2 | 1–16 MHz | 150–420 / 192–836 | 标注“需复核”，打样前对照具体型号 |
+| STM32U5 | U535/545/575/585/U59x/U5Fx | MCO1 | 4–16 MHz | 128–544 | PLL1R 分频 1–128 |
+| STM32C0 | C011/031/051/071/091 | MCO1/MCO2 | 无 PLL | — | 仅直通，MCOPRE `/1…/128` |
+| 自定义 | 按手册填写 | MCO1/MCO2 | 1–16 MHz | 页面输入覆盖 | M/N/MCO 分频取通用上限 |
+
+> 具体字段（PLLM/PLLN、抽头分频集合、输出上限等）以 `src/profiles.js` 与 `docs/VERIFICATION.md` 为准。
+
+## 建模边界与免责声明
+
+- 仅建模 **MCO 输出路径**：PLL 输入分频 → PLLM → ref → PLLN → VCO → 选中抽头分频 →（可选固定后置分频）→ MCO 预分频 → MCO 引脚。页面上的 SYSCLK / HCLK / PCLK 仅用于展示，不参与 MCO 求解。
+- 未建模：小数分频 PLL、PLLI2S/PLLSAI/PLL2/PLL3 的完整系统时钟树、MCO GPIO 复用与速度等级、具体封装 AF 映射、VOS 电压档对 PLL 上限的细粒度影响。
+- 结果用于方案筛选与学习；**落地前请按具体型号的 RM/DS 复核**。标注“需复核”的 profile 尤其需要注意子型号差异。
+
+## 许可证
+
+MIT，见 [`LICENSE`](LICENSE)。

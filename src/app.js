@@ -1,0 +1,657 @@
+import { PROFILES, findProfile, findPin } from './profiles.js';
+import {
+  solveCandidates,
+  checkAds1230,
+  isEvenDuty,
+  dutyText,
+  divText,
+  errClass,
+  formatFreq
+} from './solver.js';
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  profileId: 'h743',
+  pinId: 'MCO1',
+  path: 'pll',
+  tapKey: 'auto',
+  result: null,
+  selectedIndex: 0,
+  profile: null,
+  pin: null,
+  target: 0,
+  srcF: 0
+};
+
+let solveTimer = 0;
+
+function signed(x, d) {
+  return (x >= 0 ? '+' : '') + x.toFixed(d);
+}
+
+function divSummary(divs) {
+  if (!divs || !divs.length) return '—';
+  const arr = [...divs].sort((a, b) => a - b);
+  if (arr.length <= 8) return arr.map(divText).join('/');
+  const contiguous = arr.every((v, i) => i === 0 || Math.abs(v - arr[i - 1] - 1) < 1e-9);
+  if (contiguous) return `${divText(arr[0])}–${divText(arr[arr.length - 1])}`;
+  const even = arr.length > 2 && arr.every((v) => v % 2 === 0);
+  if (even && arr.length >= 6 && Math.abs(arr[1] - arr[0] - 2) < 1e-9) {
+    return `${divText(arr[0])}/${divText(arr[1])}/…/${divText(arr[arr.length - 1])}（偶）`;
+  }
+  return `${arr.slice(0, 6).map(divText).join('/')}…（${arr.length} 项）`;
+}
+
+function badgeHtml(confidence) {
+  if (confidence === 'verified') return '<span class="v-ok">已核实</span>';
+  if (confidence === 'custom') return '<span class="badge">自定义</span>';
+  return '<span class="v-chk">需复核</span>';
+}
+
+function init() {
+  const mcuSel = $('mcu');
+  const groups = [...new Set(PROFILES.map((p) => p.group))];
+  for (const g of groups) {
+    const og = document.createElement('optgroup');
+    og.label = g;
+    for (const p of PROFILES.filter((x) => x.group === g)) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.label;
+      og.appendChild(opt);
+    }
+    mcuSel.appendChild(og);
+  }
+  mcuSel.value = state.profileId;
+
+  fillPins('MCO1');
+  renderLibrary();
+  bindEvents();
+  syncUi();
+  solve();
+}
+
+function fillPins(preferredId) {
+  const p = findProfile($('mcu').value);
+  const pinSel = $('pin');
+  pinSel.textContent = '';
+  for (const pin of p.pins) {
+    const opt = document.createElement('option');
+    opt.value = pin.id;
+    opt.textContent = pin.label;
+    pinSel.appendChild(opt);
+  }
+  if (preferredId && p.pins.some((x) => x.id === preferredId)) pinSel.value = preferredId;
+  state.pinId = pinSel.value;
+}
+
+function currentPath() {
+  return $('path').value;
+}
+
+function syncUi() {
+  const p = findProfile($('mcu').value);
+  state.profile = p;
+
+  /* path availability */
+  const pllOpt = $('path').querySelector('option[value="pll"]');
+  if (!p.pll) {
+    pllOpt.disabled = true;
+    if ($('path').value === 'pll') $('path').value = 'direct';
+  } else {
+    pllOpt.disabled = false;
+  }
+  const path = currentPath();
+  $('srcLabel').textContent = path === 'pll' ? 'PLL 输入源频率（MHz）' : '直通源频率（MHz）';
+  $('inputHint').textContent = path === 'pll'
+    ? '填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；求解器会枚举前置分频 / PLLM，把参考输入压进该档合法范围。'
+    : '填直接送入 MCO 的时钟频率（如 SYSCLK / HSE / HSI / MSI）；求解器只枚举当前引脚的 MCO 预分频。';
+
+  $('customVcoWrap').hidden = p.id !== 'custom';
+  updateTapOptions();
+  renderCons();
+  renderChain();
+}
+
+function updateTapOptions() {
+  const p = findProfile($('mcu').value);
+  const pin = findPin(p, $('pin').value);
+  state.pin = pin;
+  const tapField = $('tapField');
+  const tapSel = $('pllTap');
+  const sources = pin && pin.pllSources ? pin.pllSources : [];
+  const show = p.pll && currentPath() === 'pll' && sources.length > 1;
+  tapField.hidden = !show;
+  if (!show) {
+    state.tapKey = 'auto';
+    tapSel.textContent = '';
+    return;
+  }
+  const prev = state.tapKey || tapSel.value || 'auto';
+  tapSel.textContent = '';
+  const auto = document.createElement('option');
+  auto.value = 'auto';
+  auto.textContent = '自动（在全部合法抽头中选最优）';
+  tapSel.appendChild(auto);
+  for (const s of sources) {
+    const opt = document.createElement('option');
+    opt.value = s.key;
+    opt.textContent = `${s.label}（÷${divSummary(s.div)}，≤${s.outMax} MHz）`;
+    tapSel.appendChild(opt);
+  }
+  tapSel.value = sources.some((s) => s.key === prev) ? prev : 'auto';
+  state.tapKey = tapSel.value;
+}
+
+function renderCons() {
+  const p = findProfile($('mcu').value);
+  const pin = findPin(p, $('pin').value);
+  const box = $('consBox');
+  box.textContent = '';
+  const items = [];
+  items.push(['MCO', p.pins.map((x) => x.id).join(' / ')]);
+  if (p.pll) {
+    const pre = p.pll.preDiv && p.pll.preDiv.length > 1 ? `÷${p.pll.preDiv.join('/')}` : '无';
+    items.push(['前置分频', pre]);
+    items.push(['PLL Ref', `${p.pll.refMin}–${p.pll.refMax} MHz`]);
+    items.push(['PLLM', p.pll.mMin === p.pll.mMax ? String(p.pll.mMin) : `${p.pll.mMin}–${p.pll.mMax}`]);
+    items.push(['PLLN', `${p.pll.nMin}–${p.pll.nMax}`]);
+    items.push(['VCO', p.pll.bands.map((b) => `${b.name} ${b.lo}–${b.hi}`).join(' / ')]);
+    items.push(['本引脚 PLL 抽头', pin.pllSources.map((s) => {
+      const par = s.parityEven ? ' 偶' : '';
+      return `${s.label} ÷${divSummary(s.div)}${par} ≤${s.outMax}`;
+    }).join('；')]);
+  } else {
+    items.push(['PLL', '无（仅直通）']);
+  }
+  items.push([`${pin.id} 分频`, divSummary(pin.div)]);
+  items.push(['MCO ≤', `${pin.maxOut} MHz`]);
+  for (const [k, v] of items) {
+    const span = document.createElement('span');
+    const a = document.createElement('span');
+    a.textContent = k;
+    const b = document.createElement('b');
+    b.textContent = v;
+    span.appendChild(a);
+    span.appendChild(b);
+    box.appendChild(span);
+  }
+  $('profileNote').innerHTML = `<b>${p.group} · ${p.label}</b> — ${p.note}<br><b>依据：</b>${p.sources.join('；')}`;
+  $('profileConf').innerHTML = badgeHtml(p.confidence);
+}
+
+function collectProfileSummary(p) {
+  const pinRows = p.pins.map((pin) => pin.id).join(' / ');
+  const maxOut = [...new Set(p.pins.map((pin) => pin.maxOut))].join(' / ');
+  const divs = [];
+  for (const pin of p.pins) {
+    for (const d of pin.div) if (!divs.includes(d)) divs.push(d);
+  }
+  divs.sort((a, b) => a - b);
+  return { pinRows, maxOut, divs };
+}
+
+function renderLibrary() {
+  const tbody = $('libRows');
+  tbody.textContent = '';
+  for (const p of PROFILES) {
+    const tr = document.createElement('tr');
+    const summary = collectProfileSummary(p);
+    const cells = [];
+    cells.push(`${p.group}\n${p.label}`);
+    cells.push(summary.pinRows);
+    cells.push(p.pll ? `${p.pll.refMin}–${p.pll.refMax}` : '无 PLL');
+    cells.push(p.pll ? p.pll.bands.map((b) => `${b.name}: ${b.lo}–${b.hi}`).join(' / ') : '—');
+    cells.push(p.pll ? `${p.pll.mMin === p.pll.mMax ? p.pll.mMin : p.pll.mMin + '–' + p.pll.mMax} / ${p.pll.nMin}–${p.pll.nMax}` : '—');
+
+    const tapMap = new Map();
+    for (const pin of p.pins) {
+      for (const s of pin.pllSources) {
+        const key = `${s.key}|${s.label}`;
+        if (!tapMap.has(key)) tapMap.set(key, { s, pins: new Set() });
+        tapMap.get(key).pins.add(pin.id);
+      }
+    }
+    const tapText = tapMap.size
+      ? [...tapMap.values()].map(({ s, pins }) => {
+        const par = s.parityEven ? '偶 ' : '';
+        return `${s.label}（${[...pins].join('/')}）：${par}÷${divSummary(s.div)}，≤${s.outMax} MHz${s.postDiv && s.postDiv > 1 ? `，后置 ÷${s.postDiv}` : ''}`;
+      }).join('；')
+      : '—';
+    cells.push(tapText);
+    cells.push(divSummary(summary.divs));
+    cells.push(`${summary.maxOut} MHz`);
+    cells.push(p.sources.join('；'));
+    cells.push('');
+
+    cells.forEach((text, idx) => {
+      const td = document.createElement('td');
+      if (idx === cells.length - 1) td.innerHTML = badgeHtml(p.confidence);
+      else td.textContent = text;
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  }
+}
+
+function readInputs() {
+  const num = (id) => {
+    const v = parseFloat($(id).value);
+    return Number.isFinite(v) ? v : NaN;
+  };
+  return {
+    srcF: num('src'),
+    target: num('ftarget'),
+    evenOnly: $('evenOnly').checked,
+    sysclk: num('sysclk'),
+    ahb: Math.max(1, num('ahbdiv') || 1),
+    apb: Math.max(1, num('apbdiv') || 1),
+    cvcoMin: num('cvcoMin'),
+    cvcoMax: num('cvcoMax')
+  };
+}
+
+function solve() {
+  const p = findProfile($('mcu').value);
+  const pin = findPin(p, $('pin').value);
+  state.profile = p;
+  state.pin = pin;
+  const inp = readInputs();
+  state.target = inp.target;
+  state.srcF = inp.srcF;
+
+  if (!(inp.srcF > 0) || !(inp.target > 0)) {
+    showEmpty('源频率或目标频率不合法。', p, pin);
+    return;
+  }
+  if (currentPath() === 'pll' && !p.pll) {
+    showEmpty('该系列没有 PLL，请选择“源直通”。', p, pin);
+    return;
+  }
+
+  const vcoOverride = p.id === 'custom' && inp.cvcoMin > 0 && inp.cvcoMax > inp.cvcoMin
+    ? { lo: inp.cvcoMin, hi: inp.cvcoMax }
+    : null;
+  const tapKey = $('tapField').hidden ? 'auto' : ($('pllTap').value || 'auto');
+
+  const res = solveCandidates(p, {
+    pinId: pin.id,
+    path: currentPath(),
+    srcF: inp.srcF,
+    target: inp.target,
+    evenOnly: inp.evenOnly,
+    tapKey,
+    vcoOverride,
+    limit: 200
+  });
+  state.result = res;
+  state.selectedIndex = 0;
+
+  const keptForUi = 50;
+  $('cost').textContent = `耗时 ${res.stats.ms.toFixed(0)} ms · 生成 ${res.stats.generated} 组` +
+    (res.stats.excluded ? ` · 过滤越界 ${res.stats.excluded} 组` : '') +
+    (res.stats.generated > keptForUi ? ` · 保留前 ${Math.min(keptForUi, res.candidates.length)} 条` : '');
+
+  if (!res.candidates.length) {
+    showEmpty('没有满足该档全部约束的组合：请检查源频率 / 目标频率、切换“经 PLL / 源直通”，或改选其他系列 / 自定义 VCO 范围。', p, pin);
+    return;
+  }
+
+  renderBest(p, pin, res.candidates[0], inp.target);
+  renderTable(p, pin, res.candidates, inp.target, keptForUi);
+  $('countText').textContent = `显示前 ${Math.min(keptForUi, res.candidates.length)} / ${res.candidates.length} 条（CSV 可导出最多 200 条）`;
+  renderChain(res.candidates[state.selectedIndex], p, pin, inp);
+}
+
+function renderBest(p, pin, b, target) {
+  $('bestOut').innerHTML = `${formatFreq(b.out, 6)}<span class="u">MHz</span>`;
+  if (b.direct) {
+    $('bestSub').textContent = `源直通：${formatFreq(state.srcF, 4)} MHz ÷ ${divText(b.k)} = ${formatFreq(b.out, 6)} MHz`;
+  } else {
+    const pre = b.preDiv !== 1 ? `÷${b.preDiv} → ` : '';
+    $('bestSub').textContent = `${pre}ref ${formatFreq(b.ref, 4)} × ${b.n} = VCO ${formatFreq(b.vco, 3)} MHz ÷ ${divText(b.p)}${b.postDiv > 1 ? ' ÷ ' + b.postDiv : ''} ÷ ${divText(b.k)} MCO`;
+  }
+
+  const ppm = b.ppm;
+  const eCell = $('bestErr');
+  eCell.textContent = `${signed(ppm, 1)} ppm（${signed(ppm / 1e4, 4)}%）`;
+  eCell.className = errClass(ppm);
+  $('bestRef').textContent = b.direct ? '不经 PLL' : `${formatFreq(b.ref, 4)} MHz`;
+  $('bestVco').textContent = b.direct ? '—' : `${formatFreq(b.vco, 3)} MHz / ${b.band}`;
+  $('bestDuty').textContent = dutyText(b.k);
+
+  const box = $('bestChips');
+  box.textContent = '';
+  const chips = b.direct
+    ? [['路径', '源直通'], ['输入源', `${formatFreq(state.srcF, 4)} MHz`], ['MCO 分频', `÷${divText(b.k)}`], ['输出', `${formatFreq(b.out, 6)} MHz`]]
+    : [
+      ['路径', '经 PLL'],
+      ['PLL 抽头', b.tapLabel],
+      ['前置分频', b.preDiv === 1 ? '无' : `÷${b.preDiv}`],
+      ['PLLM', String(b.m)],
+      ['PLLN', String(b.n)],
+      ['PLL 分频', `÷${divText(b.p)}`],
+      ...(b.postDiv > 1 ? [['后置分频', `÷${b.postDiv}`]] : []),
+      ['MCO 分频', `÷${divText(b.k)}`],
+      ['VCO', `${formatFreq(b.vco, 3)} MHz`],
+      ['PLL 输出', `${formatFreq(b.po, 4)} MHz`]
+    ];
+  for (const [k, v] of chips) {
+    const c = document.createElement('span');
+    c.className = 'chip';
+    const l = document.createElement('span');
+    l.textContent = k;
+    const val = document.createElement('b');
+    val.textContent = v;
+    c.appendChild(l);
+    c.appendChild(val);
+    box.appendChild(c);
+  }
+
+  const vd = $('verdict');
+  vd.className = 'verdict';
+  const msgs = [];
+  if (Math.abs(ppm) < 100) msgs.push(`误差 ${signed(ppm, 1)} ppm，优于 ±0.01%`);
+  else if (Math.abs(ppm) < 1000) msgs.push(`误差 ${signed(ppm, 1)} ppm，满足 ±0.1% 口径`);
+  else if (Math.abs(ppm) < 16000) msgs.push(`误差 ${signed(ppm, 1)} ppm，在 ±1.6% 可用范围内`);
+  else msgs.push(`误差 ${signed(ppm, 1)} ppm，超出 ±1.6%，该系列约束下无法逼近目标`);
+
+  if ($('adsCheck').checked) {
+    const ads = checkAds1230(b.out);
+    if (ads.pass) {
+      msgs.push(`ADS1230 数据率 ${formatFreq(ads.dataRate, 4)} SPS，50/60 Hz 陷波偏移 ${signed(ads.d50, 3)} / ${signed(ads.d60, 3)} Hz 在 ±1 Hz 内`);
+    } else {
+      msgs.push(`ADS1230 陷波偏移 50 Hz ${signed(ads.d50, 2)} Hz、60 Hz ${signed(ads.d60, 2)} Hz，超出 ±1 Hz`);
+    }
+  }
+  if (!isEvenDuty(b.k)) {
+    msgs.push(`注意占空比：MCO ÷${divText(b.k)} 为奇数分频，并非 50%`);
+    vd.classList.add('warn');
+  } else if (Math.abs(ppm) < 16000) {
+    vd.classList.add('ok');
+  } else {
+    vd.classList.add('bad');
+  }
+  if (p.confidence !== 'verified') {
+    msgs.push('该系列部分参数需按具体型号 RM/DS 复核');
+    if (!vd.classList.contains('bad')) vd.className = 'verdict warn';
+  }
+  vd.textContent = msgs.join('；') + '。';
+}
+
+function makeRow(cand, idx, target) {
+  const tr = document.createElement('tr');
+  tr.dataset.index = String(idx);
+  const ppm = cand.ppm;
+  const cells = [
+    String(idx + 1),
+    '',
+    cand.direct ? '—' : String(cand.preDiv),
+    cand.direct ? '—' : String(cand.m),
+    cand.direct ? '—' : formatFreq(cand.ref, 4),
+    cand.direct ? '—' : cand.band,
+    cand.direct ? '—' : String(cand.n),
+    cand.direct ? '—' : formatFreq(cand.vco, 3),
+    cand.direct ? '—' : divText(cand.p),
+    cand.direct || cand.postDiv <= 1 ? '—' : `÷${cand.postDiv}`,
+    cand.direct ? '—' : formatFreq(cand.po, 4),
+    `÷${divText(cand.k)}`,
+    formatFreq(cand.out, 6),
+    signed(ppm, 1),
+    ''
+  ];
+  cells.forEach((text, ci) => {
+    const td = document.createElement('td');
+    if (ci === 1) {
+      const b = document.createElement('span');
+      b.className = 'badge ' + (cand.direct ? 'direct' : 'pll');
+      b.textContent = cand.direct ? '源直通' : cand.tapLabel;
+      td.appendChild(b);
+    } else if (ci === 13) {
+      td.textContent = text;
+      td.className = 'num ' + errClass(ppm);
+    } else {
+      td.textContent = text;
+      if ([2, 3, 4, 6, 7, 8, 9, 10, 11, 12].includes(ci)) td.className = 'num';
+    }
+    tr.appendChild(td);
+  });
+  const dutyTd = tr.lastElementChild;
+  dutyTd.textContent = isEvenDuty(cand.k) ? '50% / 偶数' : dutyText(cand.k);
+  if (!isEvenDuty(cand.k)) dutyTd.className = 't-flag';
+  return tr;
+}
+
+function renderTable(p, pin, candidates, target, limit) {
+  const tbody = $('rows');
+  tbody.textContent = '';
+  $('emptyState').hidden = true;
+  const shown = candidates.slice(0, limit);
+  shown.forEach((cand, idx) => {
+    const tr = makeRow(cand, idx, target);
+    if (idx === 0) tr.classList.add('top');
+    if (idx === state.selectedIndex) tr.classList.add('selected');
+    tr.addEventListener('click', () => selectRow(idx));
+    tbody.appendChild(tr);
+  });
+}
+
+function selectRow(idx) {
+  const res = state.result;
+  if (!res || !res.candidates[idx]) return;
+  state.selectedIndex = idx;
+  for (const tr of $('rows').children) {
+    tr.classList.toggle('selected', Number(tr.dataset.index) === idx);
+  }
+  const inp = readInputs();
+  renderChain(res.candidates[idx], state.profile, state.pin, inp);
+}
+
+function showEmpty(msg, p, pin) {
+  state.result = null;
+  state.profile = p || state.profile;
+  state.pin = pin || state.pin;
+  $('rows').textContent = '';
+  const e = $('emptyState');
+  e.hidden = false;
+  e.textContent = msg;
+  $('bestOut').innerHTML = '—<span class="u">MHz</span>';
+  $('bestSub').textContent = '未找到可用组合';
+  $('bestErr').textContent = '—'; $('bestErr').className = '';
+  $('bestRef').textContent = '—'; $('bestVco').textContent = '—'; $('bestDuty').textContent = '—';
+  $('bestChips').textContent = '';
+  const v = $('verdict');
+  v.className = 'verdict warn';
+  v.textContent = msg;
+  $('countText').textContent = '';
+  $('cost').textContent = '';
+  renderChain(null, p || state.profile, pin || state.pin, readInputs());
+}
+
+function renderChain(cand, p, pin, inp) {
+  const sys = inp && Number.isFinite(inp.sysclk) && inp.sysclk > 0 ? inp.sysclk : 0;
+  const ahb = inp && inp.ahb >= 1 ? inp.ahb : 1;
+  const apb = inp && inp.apb >= 1 ? inp.apb : 1;
+  $('chainSys').textContent = sys > 0 ? `${formatFreq(sys, 3)} MHz` : '—';
+  $('chainHclk').textContent = sys > 0 ? `${formatFreq(sys / ahb, 3)} MHz` : '—';
+  $('chainPclk').textContent = sys > 0 ? `${formatFreq(sys / ahb / apb, 3)} MHz` : '—';
+
+  const flow = $('mcoFlow');
+  if (!cand) {
+    flow.classList.remove('direct');
+    for (const id of ['chSrc', 'chPre', 'chM', 'chRef', 'chN', 'chVco', 'chTap', 'chPo', 'chK', 'chOut']) $(id).textContent = '—';
+    $('chTapLabel').textContent = 'PLL ÷';
+    $('chainNote').textContent = '尚无方案：调整输入后点击“求解”。';
+    return;
+  }
+
+  $('chSrc').textContent = `${formatFreq(state.srcF, 4)} MHz`;
+
+  if (cand.direct) {
+    flow.classList.add('direct');
+    $('chK').textContent = `÷${divText(cand.k)}`;
+    $('chOut').textContent = `${formatFreq(cand.out, 6)} MHz`;
+    $('chainNote').textContent = `源直通：${formatFreq(state.srcF, 4)} MHz ÷ ${divText(cand.k)} = ${formatFreq(cand.out, 6)} MHz（MCO ≤ ${pin.maxOut} MHz）。`;
+    return;
+  }
+
+  flow.classList.remove('direct');
+  $('chPre').textContent = `÷${cand.preDiv}`;
+  $('chM').textContent = `÷${cand.m}`;
+  $('chRef').textContent = `${formatFreq(cand.ref, 4)} MHz`;
+  $('chN').textContent = `×${cand.n}`;
+  $('chVco').textContent = `${formatFreq(cand.vco, 3)} MHz`;
+  $('chTapLabel').textContent = `${cand.tapLabel.split('（')[0].trim()} ÷`;
+  $('chTap').textContent = cand.postDiv > 1 ? `÷${divText(cand.p)} → ÷${cand.postDiv}` : `÷${divText(cand.p)}`;
+  $('chPo').textContent = `${formatFreq(cand.po, 4)} MHz`;
+  $('chK').textContent = `÷${divText(cand.k)}`;
+  $('chOut').textContent = `${formatFreq(cand.out, 6)} MHz`;
+  $('chainNote').textContent = `公式：${formatFreq(state.srcF, 4)} MHz${cand.preDiv > 1 ? ' ÷ ' + cand.preDiv : ''} ÷ M ${cand.m} = ref ${formatFreq(cand.ref, 4)} MHz × N ${cand.n} = VCO ${formatFreq(cand.vco, 3)} MHz ÷ ${divText(cand.p)}${cand.postDiv > 1 ? ' ÷ ' + cand.postDiv : ''} = ${formatFreq(cand.po, 4)} MHz（${cand.tapLabel}）÷ MCO ${divText(cand.k)} = ${formatFreq(cand.out, 6)} MHz。`;
+}
+
+function selectedCandidate() {
+  const res = state.result;
+  if (!res || !res.candidates.length) return null;
+  return res.candidates[state.selectedIndex] || res.candidates[0];
+}
+
+function configText() {
+  const p = state.profile || findProfile($('mcu').value);
+  const pin = state.pin || findPin(p, $('pin').value);
+  const c = selectedCandidate();
+  if (!c) return '';
+  const lines = [
+    'STM32 MCO Solver 配置',
+    `系列: ${p.group} / ${p.label}`,
+    `MCO 引脚: ${pin.id}`,
+    `路径: ${c.direct ? '源直通' : '经 PLL'}`,
+    `输入源频率: ${formatFreq(state.srcF, 6)} MHz`,
+    `目标频率: ${formatFreq(state.target, 6)} MHz`,
+    `约束: ${$('evenOnly').checked ? '仅 50% 占空比' : '不限制占空比'}`
+  ];
+  if (c.direct) {
+    lines.push(`MCO 预分频: ÷${divText(c.k)}`, `MCO 输出: ${formatFreq(c.out, 6)} MHz`);
+  } else {
+    lines.push(
+      `PLL 前置分频: ÷${c.preDiv}`,
+      `PLLM: ${c.m}`,
+      `PLL 参考输入 (ref): ${formatFreq(c.ref, 6)} MHz`,
+      `PLLN: ${c.n}`,
+      `VCO: ${formatFreq(c.vco, 6)} MHz (${c.band})`,
+      `PLL 抽头: ${c.tapLabel}，PLL 分频 ÷${divText(c.p)}${c.postDiv > 1 ? `，固定后置 ÷${c.postDiv}` : ''}`,
+      `PLL 输出: ${formatFreq(c.po, 6)} MHz`,
+      `MCO 预分频: ÷${divText(c.k)}`,
+      `MCO 输出: ${formatFreq(c.out, 6)} MHz`
+    );
+  }
+  lines.push(`相对误差: ${signed(c.ppm, 2)} ppm`);
+  lines.push(`占空比: ${dutyText(c.k)}`);
+  if ($('adsCheck').checked) {
+    const a = checkAds1230(c.out);
+    lines.push(`ADS1230: ${formatFreq(a.dataRate, 4)} SPS，50Hz 偏移 ${signed(a.d50, 3)} Hz，60Hz 偏移 ${signed(a.d60, 3)} Hz，${a.pass ? '通过 ±1Hz' : '超出 ±1Hz'}`);
+  }
+  lines.push('注意: 仅 MCO 路径参数；落地前按对应型号 RM/DS 核对 AF 映射、GPIO 速度与完整时钟树。');
+  return lines.join('\n');
+}
+
+async function copyConfig() {
+  const txt = configText();
+  if (!txt) return;
+  const btn = $('copyBtn');
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(txt);
+    else {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    const old = btn.textContent;
+    btn.textContent = '已复制 ✓';
+    setTimeout(() => { btn.textContent = old; }, 1400);
+  } catch (e) {
+    btn.textContent = '复制失败';
+    setTimeout(() => { btn.textContent = '复制选中配置'; }, 1400);
+  }
+}
+
+function csvEscape(v) {
+  const s = String(v ?? '');
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function exportCsv() {
+  const res = state.result;
+  if (!res || !res.candidates.length) return;
+  const p = state.profile;
+  const pin = state.pin;
+  const header = [
+    'profile', 'pin', 'path', 'preDiv', 'M', 'ref_MHz', 'band', 'N', 'VCO_MHz', 'tapKey', 'tapLabel',
+    'pllDiv', 'postDiv', 'pllOut_MHz', 'mcoDiv', 'out_MHz', 'error_ppm', 'duty_ok', 'duty_note'
+  ];
+  const lines = [header.join(',')];
+  for (const c of res.candidates) {
+    lines.push([
+      p.id, pin.id, c.direct ? 'direct' : 'pll', c.direct ? '' : c.preDiv, c.direct ? '' : c.m,
+      c.direct ? '' : c.ref.toFixed(6), c.direct ? '' : c.band, c.direct ? '' : c.n,
+      c.direct ? '' : c.vco.toFixed(6), c.tapKey, c.tapLabel, c.direct ? '' : c.p, c.direct ? '' : c.postDiv,
+      c.direct ? '' : c.po.toFixed(6), c.k, c.out.toFixed(8), c.ppm.toFixed(3),
+      c.dutyOk ? '1' : '0', dutyText(c.k)
+    ].map(csvEscape).join(','));
+  }
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `mco-${p.id}-${pin.id}-${formatFreq(state.target, 4)}MHz.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function bindEvents() {
+  $('mcu').addEventListener('change', () => {
+    state.profileId = $('mcu').value;
+    state.tapKey = 'auto';
+    fillPins($('pin').value);
+    syncUi();
+    solve();
+  });
+  $('pin').addEventListener('change', () => {
+    state.pinId = $('pin').value;
+    state.tapKey = 'auto';
+    syncUi();
+    solve();
+  });
+  $('path').addEventListener('change', () => {
+    state.path = $('path').value;
+    state.tapKey = 'auto';
+    syncUi();
+    solve();
+  });
+  $('pllTap').addEventListener('change', () => {
+    state.tapKey = $('pllTap').value;
+    solve();
+  });
+  $('evenOnly').addEventListener('change', solve);
+  $('adsCheck').addEventListener('change', solve);
+
+  for (const id of ['src', 'ftarget', 'sysclk', 'ahbdiv', 'apbdiv', 'cvcoMin', 'cvcoMax']) {
+    $(id).addEventListener('input', () => {
+      clearTimeout(solveTimer);
+      solveTimer = setTimeout(solve, 120);
+    });
+  }
+  $('solveBtn').addEventListener('click', solve);
+  $('copyBtn').addEventListener('click', copyConfig);
+  $('csvBtn').addEventListener('click', exportCsv);
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();
