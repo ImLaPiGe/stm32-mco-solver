@@ -17,9 +17,10 @@
 
 ## 快速开始
 
-### 直接使用（离线）
+### 直接使用（在线 / 离线）
 
-打开 `dist/mco-solver.html` 即可（样式与脚本已全部内联，无需服务器）。
+- 在线：<https://imlapige.github.io/stm32-mco-solver/>
+- 离线：打开 `dist/mco-solver.html` 即可（样式与脚本已全部内联，无需服务器）。
 
 ### 开发 / 源码运行
 
