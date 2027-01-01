@@ -247,26 +247,32 @@ function compareCandidates(target, cpuTarget = 0) {
   const tol = Math.max(1e-12, Math.abs(target) * 1e-12);
   const wantCpu = Number.isFinite(cpuTarget) && cpuTarget > 0;
   const cpuTierOf = (c) => (c.cpuTargetPpm == null ? ACCURACY_TIERS.length - 1 : accuracyTier(c.cpuTargetPpm));
+  // 指定 CPU 主频时的平衡权重：CPU 相对误差按 75% 计入，MCO 输出误差权重更高，
+  // 避免为了刚好命中 CPU 而把 MCO 误差放大到“较宽近似/偏差较大”。
+  const CPU_TARGET_WEIGHT = 0.75;
+  const balanceScore = (c) => (c.cpuTargetPpm == null
+    ? Infinity
+    : Math.abs(c.ppm) + CPU_TARGET_WEIGHT * Math.abs(c.cpuTargetPpm));
   return (a, b) => {
-    // 先按频率精度档分类（精确 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）。
     const ta = accuracyTier(a.ppm);
     const tb = accuracyTier(b.ppm);
     if (wantCpu) {
-      // 用户指定了 CPU 主频：同时衡量 MCO 精度与 CPU 主频接近程度。
-      // 先比两者“总偏差档位”，再比“最差的一项”，最后分别比 MCO 档、CPU 档与 CPU 误差。
+      // 用户指定了 CPU 主频：不一定非要把 CPU 刚好卡到目标，
+      // 而是把 MCO 相对误差与 CPU 相对误差加权求和，挑“两边都不过分”的最平衡方案。
+      const sa = balanceScore(a);
+      const sb = balanceScore(b);
+      if (sa !== sb) return sa < sb ? -1 : 1;
+      // 平衡分相同或 CPU 目标不可达时，退回精度档 → CPU 档 → 各自误差的稳定排序。
+      if (ta !== tb) return ta - tb;
       const ca = cpuTierOf(a);
       const cb = cpuTierOf(b);
-      const sumA = ta + ca;
-      const sumB = tb + cb;
-      if (sumA !== sumB) return sumA - sumB;
-      const worstA = Math.max(ta, ca);
-      const worstB = Math.max(tb, cb);
-      if (worstA !== worstB) return worstA - worstB;
-      if (ta !== tb) return ta - tb;
       if (ca !== cb) return ca - cb;
-      const pa = a.cpuTargetPpm == null ? Infinity : Math.abs(a.cpuTargetPpm);
-      const pb = b.cpuTargetPpm == null ? Infinity : Math.abs(b.cpuTargetPpm);
-      if (Math.abs(pa - pb) > 1e-9) return pa - pb;
+      const mpa = Math.abs(a.ppm);
+      const mpb = Math.abs(b.ppm);
+      if (Math.abs(mpa - mpb) > 1e-12) return mpa - mpb;
+      const cpa = a.cpuTargetPpm == null ? Infinity : Math.abs(a.cpuTargetPpm);
+      const cpb = b.cpuTargetPpm == null ? Infinity : Math.abs(b.cpuTargetPpm);
+      if (cpa !== cpb && Math.abs(cpa - cpb) > 1e-9) return cpa < cpb ? -1 : 1;
     } else if (ta !== tb) {
       return ta - tb;
     }
@@ -332,6 +338,8 @@ export function solveCandidates(profile, options = {}) {
   let generated = 0;
   const cpuTarget = Number(options.cpuTarget) > 0 ? Number(options.cpuTarget) : 0;
   const cmp = compareCandidates(target, cpuTarget);
+  let bestMcoCand = null;
+  let bestCpuCand = null;
 
   function pushCand(cand) {
     cand.err = Math.abs(cand.out - target);
@@ -342,6 +350,26 @@ export function solveCandidates(profile, options = {}) {
       const hit = estimateCpuForTarget(profile, pin, cand, srcF, cpuTarget);
       cand.cpuTargetFreq = hit ? hit.freq : null;
       cand.cpuTargetPpm = hit ? hit.ppm : null;
+      // 在截断前记录“MCO 最准”和“CPU 最准”两个极端取舍，保证它们不会因平衡分靠后而丢失。
+      const ac = cand.cpuTargetPpm == null ? Infinity : Math.abs(cand.cpuTargetPpm);
+      if (bestMcoCand == null) {
+        bestMcoCand = cand;
+      } else {
+        const bm = Math.abs(bestMcoCand.ppm);
+        const bc = bestMcoCand.cpuTargetPpm == null ? Infinity : Math.abs(bestMcoCand.cpuTargetPpm);
+        if (Math.abs(cand.ppm) < bm - 1e-12 || (Math.abs(Math.abs(cand.ppm) - bm) <= 1e-12 && ac < bc - 1e-9)) {
+          bestMcoCand = cand;
+        }
+      }
+      if (bestCpuCand == null) {
+        bestCpuCand = cand;
+      } else {
+        const bc = bestCpuCand.cpuTargetPpm == null ? Infinity : Math.abs(bestCpuCand.cpuTargetPpm);
+        const bm = Math.abs(bestCpuCand.ppm);
+        if (ac < bc - 1e-9 || (Math.abs(ac - bc) <= 1e-9 && Math.abs(cand.ppm) < bm - 1e-12)) {
+          bestCpuCand = cand;
+        }
+      }
     }
     generated++;
     if (list.length >= limit && cmp(cand, list[list.length - 1]) >= 0) return;
@@ -451,7 +479,17 @@ export function solveCandidates(profile, options = {}) {
     }
   }
 
-  list.sort(compareCandidates(target, cpuTarget));
+  if (cpuTarget > 0) {
+    if (bestMcoCand) {
+      bestMcoCand.isBestMco = true;
+      if (!list.includes(bestMcoCand)) list.push(bestMcoCand);
+    }
+    if (bestCpuCand) {
+      bestCpuCand.isBestCpu = true;
+      if (!list.includes(bestCpuCand)) list.push(bestCpuCand);
+    }
+  }
+  list.sort(cmp);
   const t1 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
   return {
     candidates: list,

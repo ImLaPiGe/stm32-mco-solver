@@ -606,30 +606,64 @@ function renderNudgeCards(p, pin, candidates) {
   }
   if ($('step3Empty')) $('step3Empty').hidden = true;
 
-  const seen = new Set();
+  const targetOn = cpuTargetActive();
   const picks = [];
-  for (let i = 0; i < candidates.length && picks.length < 3; i++) {
-    const t = accuracyTierInfo(candidates[i].ppm).id;
-    if (t === 'far' || seen.has(t)) continue;
-    seen.add(t);
-    picks.push(i);
+  const roleByIdx = new Map();
+  const seen = new Set();
+
+  if (!targetOn) {
+    for (let i = 0; i < candidates.length && picks.length < 3; i++) {
+      const t = accuracyTierInfo(candidates[i].ppm).id;
+      if (t === 'far' || seen.has(t)) continue;
+      seen.add(t);
+      picks.push(i);
+    }
+    if (!picks.length && candidates.length) picks.push(0);
+  } else {
+    const tradeKey = (c) => `${c.out.toFixed(6)}|${c.cpuTargetFreq == null ? '' : c.cpuTargetFreq.toFixed(3)}`;
+    const usedKeys = new Set();
+    const addPick = (idx, role) => {
+      if (idx < 0 || idx >= candidates.length) return false;
+      const k = tradeKey(candidates[idx]);
+      if (usedKeys.has(k)) return false;
+      usedKeys.add(k);
+      picks.push(idx);
+      if (role) roleByIdx.set(idx, role);
+      return true;
+    };
+    addPick(0, ['最平衡', '同时照顾 MCO 精度和 CPU 主频误差，两边都不过分']);
+    // 备选 1：全部枚举里 MCO 输出最准的方案（由求解器标记，不受平衡排序截断影响）。
+    let bestMco = -1;
+    for (let i = 0; i < candidates.length; i++) {
+      if (candidates[i].isBestMco && !usedKeys.has(tradeKey(candidates[i]))) { bestMco = i; break; }
+    }
+    addPick(bestMco, ['MCO 更准', '优先保证 MCO 输出精度，CPU 主频可能明显偏离要求']);
+    // 备选 2：全部枚举里 CPU 主频最贴近指定值的方案（由求解器标记）。
+    let bestCpu = -1;
+    for (let i = 0; i < candidates.length; i++) {
+      if (candidates[i].isBestCpu && !usedKeys.has(tradeKey(candidates[i]))) { bestCpu = i; break; }
+    }
+    addPick(bestCpu, ['CPU 更准', '优先贴近你指定的 CPU 主频，MCO 误差可能变大']);
+    // 不足 3 张时按平衡排序补齐不同取舍。
+    for (let i = 0; i < candidates.length && picks.length < 3; i++) {
+      const tier = accuracyTierInfo(candidates[i].ppm);
+      addPick(i, [tier.label, tier.desc]);
+    }
   }
-  if (!picks.length && candidates.length) picks.push(0);
 
   if ($('step3Meta')) {
     const onlyFar = picks.every((i) => accuracyTierInfo(candidates[i].ppm).id === 'far');
     $('step3Meta').textContent = onlyFar
       ? `只找到 ${picks.length} 个偏差较大的组合，建议回去改芯片或输入源`
-      : `按你的板子算出 ${candidates.length} 个可行组合，归纳成 ${picks.length} 种取舍`;
+      : (targetOn
+        ? `按你的要求算出 ${candidates.length} 个可行组合，归纳成 ${picks.length} 种取舍（推荐最平衡的方案）`
+        : `按你的板子算出 ${candidates.length} 个可行组合，归纳成 ${picks.length} 种取舍`);
   }
 
   for (const idx of picks) {
     const c = candidates[idx];
     const tier = accuracyTierInfo(c.ppm);
-    const targetOn = cpuTargetActive();
-    const role = targetOn
-      ? [tier.label, tier.desc]
-      : (NUDGE_ROLES[tier.id] || [tier.label, tier.desc]);
+    const role = (targetOn ? roleByIdx.get(idx) : NUDGE_ROLES[tier.id]) || [tier.label, tier.desc];
     const isFar = tier.id === 'far';
     const isDefault = idx === 0 && !isFar;
     const active = idx === state.selectedIndex && state.choiceConfirmed;
@@ -691,13 +725,17 @@ function renderBest(p, pin, b, target) {
     $('step5Meta').textContent = `${p.group} · 输入 ${formatFreq(state.srcF, 4)} MHz · MCO 目标 ${formatFreq(state.target, 4)} MHz${cpuReq}`;
   }
   if ($('defaultPill')) {
-    $('defaultPill').textContent = isDefault ? `已帮你选好默认方案 · ${tier.label}` : `你选择了替代方案 · ${tier.label}`;
+    $('defaultPill').textContent = isDefault
+      ? (cpuTargetActive() ? `已帮你选好最平衡方案 · ${tier.label}` : `已帮你选好默认方案 · ${tier.label}`)
+      : `你选择了替代方案 · ${tier.label}`;
   }
   if ($('plainWhy')) $('plainWhy').textContent = plainWhy(b, p);
   if ($('copyMainBtn')) $('copyMainBtn').textContent = isDefault ? '采用推荐配置 · 复制' : '采用当前方案 · 复制';
   if ($('actionNote')) {
     $('actionNote').textContent = isDefault
-      ? '默认推荐已选好；复制后可直接按参数配置 RCC / MCO 寄存器。'
+      ? (cpuTargetActive()
+        ? '默认选的是 MCO 与 CPU 两边误差最平衡的方案；想更保 MCO 或更贴近 CPU，可回上一步换卡。'
+        : '默认推荐已选好；复制后可直接按参数配置 RCC / MCO 寄存器。')
       : '当前选的是替代方案；复制按钮会复制这一组参数。';
   }
   $('bestOut').innerHTML = `${formatFreq(b.out, 6)}<span class="u">MHz</span>`;

@@ -451,3 +451,23 @@ test('cpuTarget prefers candidates that hit both MCO and CPU frequency goals wit
   const dr = solve('f4', 'MCO1', { path: 'direct', srcF: 8, target: 4, cpuTarget: 72 });
   assert.ok(dr.res.candidates.every((c) => c.cpuTargetFreq == null && c.cpuTargetPpm == null));
 });
+
+test('cpuTarget balances MCO error against CPU error instead of chasing exact CPU at any cost', () => {
+  // H743 MCO1: exact 4.9152 needs VCO 614.4 -> CPU max 307.2; exact CPU 400 needs VCO 800 -> 4.938272 (+4693.9 ppm).
+  // Balanced pick should be ~4.918519 (+675.2 ppm) with CPU 398.4 (-4000 ppm): both sides small.
+  const r = solve('h743', 'MCO1', { path: 'pll', srcF: 12, target: 4.9152, cpuTarget: 400, limit: 200 });
+  assertAllValid(r.res, r.p, 'MCO1');
+  const best = r.res.candidates[0];
+  assert.ok(Math.abs(best.out - 4.918519) < 1e-6, `expected balanced 4.918519, got ${best.out}`);
+  assert.ok(Math.abs(best.ppm) < 1000, `default MCO error too large: ${best.ppm} ppm`);
+  assert.ok(Math.abs(best.cpuTargetFreq - 398.4) < 1e-6, `expected CPU 398.4, got ${best.cpuTargetFreq}`);
+  assert.ok(Math.abs(best.cpuTargetPpm) < 10000, `CPU error too large: ${best.cpuTargetPpm} ppm`);
+  // Both extreme trade-offs must still be available as featured candidates despite the 200-item cap.
+  const exactMco = r.res.candidates.find((c) => c.isBestMco);
+  assert.ok(exactMco, 'expected featured best-MCO candidate');
+  assert.ok(Math.abs(exactMco.ppm) < 0.05 && Math.abs(exactMco.cpuTargetFreq - 307.2) < 1e-6);
+  const exactCpu = r.res.candidates.find((c) => c.isBestCpu);
+  assert.ok(exactCpu, 'expected featured best-CPU candidate');
+  assert.ok(Math.abs(exactCpu.cpuTargetPpm) < 0.05 && Math.abs(exactCpu.cpuTargetFreq - 400) < 1e-6);
+  assert.ok(Math.abs(exactCpu.ppm) > Math.abs(best.ppm), 'exact CPU trade-off should have worse MCO error than balanced default');
+});
