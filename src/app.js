@@ -111,7 +111,7 @@ function syncUi() {
   $('customVcoWrap').hidden = p.id !== 'custom';
   updateTapOptions();
   renderCons();
-  renderChain();
+  renderChain(null, p, state.pin, readInputs());
 }
 
 function updateTapOptions() {
@@ -469,45 +469,145 @@ function showEmpty(msg, p, pin) {
   renderChain(null, p || state.profile, pin || state.pin, readInputs());
 }
 
-function renderChain(cand, p, pin, inp) {
-  const sys = inp && Number.isFinite(inp.sysclk) && inp.sysclk > 0 ? inp.sysclk : 0;
-  const ahb = inp && inp.ahb >= 1 ? inp.ahb : 1;
-  const apb = inp && inp.apb >= 1 ? inp.apb : 1;
-  $('chainSys').textContent = sys > 0 ? `${formatFreq(sys, 3)} MHz` : '—';
-  $('chainHclk').textContent = sys > 0 ? `${formatFreq(sys / ahb, 3)} MHz` : '—';
-  $('chainPclk').textContent = sys > 0 ? `${formatFreq(sys / ahb / apb, 3)} MHz` : '—';
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
 
-  const flow = $('mcoFlow');
+function treeBox(b, x, y, w, h, active, extraCls, off) {
+  const gCls = ['g', active ? 'active' : '', off ? 'off' : ''].filter(Boolean).join(' ');
+  const rCls = ['box', extraCls || ''].filter(Boolean).join(' ');
+  const compact = h <= 56;
+  const labelY = y + (compact ? 15 : 17);
+  const valueY = y + (compact ? 33 : 37);
+  const subY = y + (compact ? 46 : 53);
+  return `<g class="${gCls}">` +
+    `<rect class="${rCls}" x="${x}" y="${y}" width="${w}" height="${h}" rx="9"/>` +
+    `<text class="t-label" x="${x + 10}" y="${labelY}">${esc(b.label)}</text>` +
+    `<text class="t-value" x="${x + 10}" y="${valueY}">${esc(b.value)}</text>` +
+    (b.sub ? `<text class="t-sub" x="${x + 10}" y="${subY}">${esc(b.sub)}</text>` : '') +
+    `</g>`;
+}
+
+function treeEdge(x1, x2, y, active, off) {
+  const cls = active ? 'active' : (off ? 'off' : '');
+  return `<line class="edge ${cls}" x1="${x1 + 3}" y1="${y}" x2="${x2 - 9}" y2="${y}"/>` +
+    `<polygon class="arrow ${cls}" points="${x2 - 9},${y - 4} ${x2 - 1},${y} ${x2 - 9},${y + 4}"/>`;
+}
+
+function treeLoadBox(cand) {
+  if (!cand) return { label: '目标负载', value: '—', sub: '等待求解' };
+  if ($('adsCheck') && $('adsCheck').checked) {
+    const a = checkAds1230(cand.out);
+    return {
+      label: 'ADS1230',
+      value: `${formatFreq(a.dataRate, 4)} SPS`,
+      sub: a.pass ? '✓ ±1 Hz 内' : '✗ 超 ±1 Hz',
+      cls: a.pass ? 'load-pass' : 'load-warn'
+    };
+  }
+  return { label: '目标负载', value: '外设', sub: '按需配置' };
+}
+
+function renderChain(cand, p, pin, inp) {
+  p = p || state.profile || findProfile($('mcu').value);
+  pin = pin || state.pin || findPin(p, $('pin').value);
+  inp = inp || readInputs();
+  const svg = $('clockTree');
+  if (!svg) return;
+
+  const sys = Number.isFinite(inp.sysclk) && inp.sysclk > 0 ? inp.sysclk : 0;
+  const ahb = inp.ahb >= 1 ? inp.ahb : 1;
+  const apb = inp.apb >= 1 ? inp.apb : 1;
+  const srcF = inp.srcF > 0 ? inp.srcF : state.srcF;
+  const parts = [];
+
+  /* 主时钟链（仅展示，不参与 MCO 求解） */
+  const top = [
+    { label: 'SYSCLK', value: sys > 0 ? `${formatFreq(sys, 3)} MHz` : '—', sub: '系统时钟（输入）' },
+    { label: 'AHB 分频 · HPRE', value: `÷${formatFreq(ahb, 3)}`, sub: 'HCLK = SYSCLK ÷ HPRE' },
+    { label: 'HCLK', value: sys > 0 ? `${formatFreq(sys / ahb, 3)} MHz` : '—', sub: 'AHB 总线时钟' },
+    { label: 'APB 分频 · PPRE', value: `÷${formatFreq(apb, 3)}`, sub: 'PCLK = HCLK ÷ PPRE' },
+    { label: 'PCLK', value: sys > 0 ? `${formatFreq(sys / ahb / apb, 3)} MHz` : '—', sub: 'APB 外设时钟' }
+  ];
+  parts.push('<text class="lane-label" x="36" y="21">主时钟链（仅显示，不参与 MCO 求解）</text>');
+  const topW = 202, topGap = 24, topY = 34, topH = 54;
+  top.forEach((b, i) => {
+    const x = 36 + i * (topW + topGap);
+    parts.push(treeBox(b, x, topY, topW, topH, false, 'main', false));
+    if (i < top.length - 1) parts.push(treeEdge(x + topW, x + topW + topGap, topY + topH / 2, false, false));
+  });
+
+  const meta = $('chainMeta');
+  const note = $('chainNote');
+  if (meta) meta.textContent = cand ? `${cand.direct ? '源直通' : '经 PLL'} · ${pin.id}` : '等待求解';
+
   if (!cand) {
-    flow.classList.remove('direct');
-    for (const id of ['chSrc', 'chPre', 'chM', 'chRef', 'chN', 'chVco', 'chTap', 'chPo', 'chK', 'chOut']) $(id).textContent = '—';
-    $('chTapLabel').textContent = 'PLL ÷';
-    $('chainNote').textContent = '尚无方案：调整输入后点击“求解”。';
+    parts.push('<text class="lane-label" x="36" y="122">MCO 支路（等待求解）</text>');
+    const empty = [
+      { label: '源频率', value: '—', sub: '等待输入' },
+      { label: 'PLLM', value: '—', sub: '参考输入分频' },
+      { label: 'PLL 参考', value: '—', sub: `${p.pll ? `${p.pll.refMin}–${p.pll.refMax} MHz` : '不使用 PLL'}` },
+      { label: 'PLLN', value: '—', sub: 'VCO = ref × N' },
+      { label: 'VCO', value: '—', sub: '压控振荡器' },
+      { label: 'PLL 抽头', value: '—', sub: pin.pllSources.length ? pin.pllSources.map((s) => s.tap).filter((v, i, a) => a.indexOf(v) === i).join('/') : '—' },
+      { label: 'PLL 输出', value: '—', sub: '抽头分频后' },
+      { label: 'MCO 分频', value: '—', sub: '预分频' },
+      { label: `${pin.id} 输出`, value: '—', sub: `≤ ${pin.maxOut} MHz` },
+      { label: '目标负载', value: '—', sub: '等待求解' }
+    ];
+    const w = 96, gap = 16, y = 136;
+    empty.forEach((b, i) => {
+      const x = 36 + i * (w + gap);
+      parts.push(treeBox(b, x, y, w, 64, false, '', true));
+      if (i < empty.length - 1) parts.push(treeEdge(x + w, x + w + gap, y + 32, false, true));
+    });
+    svg.innerHTML = parts.join('');
+    note.textContent = '尚无方案：调整输入后点击“求解”。';
     return;
   }
-
-  $('chSrc').textContent = `${formatFreq(state.srcF, 4)} MHz`;
 
   if (cand.direct) {
-    flow.classList.add('direct');
-    $('chK').textContent = `÷${divText(cand.k)}`;
-    $('chOut').textContent = `${formatFreq(cand.out, 6)} MHz`;
-    $('chainNote').textContent = `源直通：${formatFreq(state.srcF, 4)} MHz ÷ ${divText(cand.k)} = ${formatFreq(cand.out, 6)} MHz（MCO ≤ ${pin.maxOut} MHz）。`;
+    parts.push('<text class="lane-label" x="36" y="122">MCO 支路 · 源直通（不经过 PLL）</text>');
+    const items = [
+      { label: '直通源频率', value: srcF > 0 ? `${formatFreq(srcF, 6)} MHz` : '—', sub: '直接送入 MCO' },
+      { label: 'MCO 分频', value: `÷${divText(cand.k)}`, sub: isEvenDuty(cand.k) ? '50% 占空比' : '非 50% 占空比' },
+      { label: `${pin.id} 输出`, value: `${formatFreq(cand.out, 6)} MHz`, sub: `≤ ${pin.maxOut} MHz`, cls: 'pin' },
+      treeLoadBox(cand)
+    ];
+    const w = 254, gap = 28, total = items.length * w + (items.length - 1) * gap;
+    const x0 = Math.round((1180 - total) / 2), y = 136;
+    items.forEach((b, i) => {
+      const x = x0 + i * (w + gap);
+      parts.push(treeBox(b, x, y, w, 64, true, b.cls || '', false));
+      if (i < items.length - 1) parts.push(treeEdge(x + w, x + w + gap, y + 32, true, false));
+    });
+    svg.innerHTML = parts.join('');
+    note.textContent = `源直通：${formatFreq(srcF, 6)} MHz ÷ ${divText(cand.k)} = ${formatFreq(cand.out, 6)} MHz（MCO 引脚 ≤ ${pin.maxOut} MHz；高亮 = 当前选中方案）。`;
     return;
   }
 
-  flow.classList.remove('direct');
-  $('chPre').textContent = `÷${cand.preDiv}`;
-  $('chM').textContent = `÷${cand.m}`;
-  $('chRef').textContent = `${formatFreq(cand.ref, 4)} MHz`;
-  $('chN').textContent = `×${cand.n}`;
-  $('chVco').textContent = `${formatFreq(cand.vco, 3)} MHz`;
-  $('chTapLabel').textContent = `${cand.tapLabel.split('（')[0].trim()} ÷`;
-  $('chTap').textContent = cand.postDiv > 1 ? `÷${divText(cand.p)} → ÷${cand.postDiv}` : `÷${divText(cand.p)}`;
-  $('chPo').textContent = `${formatFreq(cand.po, 4)} MHz`;
-  $('chK').textContent = `÷${divText(cand.k)}`;
-  $('chOut').textContent = `${formatFreq(cand.out, 6)} MHz`;
-  $('chainNote').textContent = `公式：${formatFreq(state.srcF, 4)} MHz${cand.preDiv > 1 ? ' ÷ ' + cand.preDiv : ''} ÷ M ${cand.m} = ref ${formatFreq(cand.ref, 4)} MHz × N ${cand.n} = VCO ${formatFreq(cand.vco, 3)} MHz ÷ ${divText(cand.p)}${cand.postDiv > 1 ? ' ÷ ' + cand.postDiv : ''} = ${formatFreq(cand.po, 4)} MHz（${cand.tapLabel}）÷ MCO ${divText(cand.k)} = ${formatFreq(cand.out, 6)} MHz。`;
+  parts.push('<text class="lane-label" x="36" y="122">MCO 支路 · 经 PLL（高亮 = 当前选中方案）</text>');
+  const tapShort = cand.tapLabel.split('（')[0].trim();
+  const items = [
+    { label: '源频率', value: `${formatFreq(srcF, 4)} MHz`, sub: `÷${divText(cand.preDiv)} → PLLM` },
+    { label: 'PLLM', value: `÷${cand.m}`, sub: `源 ÷ ${formatFreq(cand.preDiv * cand.m, 3)}` },
+    { label: 'PLL 参考', value: `${formatFreq(cand.ref, 4)} MHz`, sub: `${p.pll.refMin}–${p.pll.refMax} MHz` },
+    { label: 'PLLN', value: `×${cand.n}`, sub: 'ref × N → VCO' },
+    { label: 'VCO', value: `${formatFreq(cand.vco, 3)} MHz`, sub: cand.band },
+    { label: 'PLL 抽头', value: `÷${divText(cand.p)}${cand.postDiv > 1 ? '→÷' + cand.postDiv : ''}`, sub: tapShort },
+    { label: 'PLL 输出', value: `${formatFreq(cand.po, 4)} MHz`, sub: '抽头分频后' },
+    { label: 'MCO 分频', value: `÷${divText(cand.k)}`, sub: isEvenDuty(cand.k) ? '50% 占空比' : '非 50% 占空比' },
+    { label: `${pin.id} 输出`, value: `${formatFreq(cand.out, 6)} MHz`, sub: `≤ ${pin.maxOut} MHz`, cls: 'pin' },
+    treeLoadBox(cand)
+  ];
+  const w = 96, gap = 16, y = 136;
+  items.forEach((b, i) => {
+    const x = 36 + i * (w + gap);
+    parts.push(treeBox(b, x, y, w, 64, true, b.cls || '', false));
+    if (i < items.length - 1) parts.push(treeEdge(x + w, x + w + gap, y + 32, true, false));
+  });
+  svg.innerHTML = parts.join('');
+  note.textContent = `公式：${formatFreq(srcF, 4)} MHz${cand.preDiv > 1 ? ' ÷ ' + cand.preDiv : ''} ÷ M ${cand.m} = ref ${formatFreq(cand.ref, 4)} MHz × N ${cand.n} = VCO ${formatFreq(cand.vco, 3)} MHz ÷ ${divText(cand.p)}${cand.postDiv > 1 ? ' ÷ ' + cand.postDiv : ''} = ${formatFreq(cand.po, 4)} MHz（${cand.tapLabel}）÷ MCO ${divText(cand.k)} = ${formatFreq(cand.out, 6)} MHz。`;
 }
 
 function selectedCandidate() {

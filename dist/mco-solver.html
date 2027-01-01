@@ -142,30 +142,41 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .verdict.warn { background: var(--warn-soft); border-color: #f3d09a; color: #7a3e05; }
 .verdict.bad { background: var(--bad-soft); border-color: #f4b8b2; color: #8c1d15; }
 
-.subchain {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  padding: 9px 12px; background: #f6f8fb; border: 1px solid var(--line-soft); border-radius: 9px;
-  font-size: 12.5px; color: var(--muted);
+.tree-legend {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px;
+  margin: -4px 0 10px; font-size: 11.5px; color: var(--muted);
 }
-.sub-title { font-weight: 700; color: var(--ink); margin-right: 4px; }
-.chain-inline b { color: var(--ink); font-family: var(--mono); font-weight: 650; }
-.arrow-inline { color: #9aabbd; }
+.lg { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.lg-on { background: var(--accent-soft); border: 1px solid var(--accent); }
+.lg-main { background: #f1f5f9; border: 1px solid #cbd5e1; }
 
-.flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px 20px; margin-top: 14px; }
-.node {
-  position: relative; min-width: 92px; padding: 9px 11px;
-  border: 1px solid var(--line); border-radius: 10px; background: #fff;
+.tree-wrap {
+  overflow-x: auto; border: 1px solid var(--line); border-radius: 12px;
+  background: linear-gradient(180deg, #fbfdfe, #f3f8f9); padding: 10px 12px;
 }
-.node small { display: block; color: var(--muted); font-size: 11px; line-height: 1.3; }
-.node b { display: block; font-family: var(--mono); font-size: 13px; font-weight: 700; margin-top: 2px; white-space: nowrap; }
-.node:not(:last-child)::after {
-  content: "→"; position: absolute; right: -16px; top: 50%; transform: translateY(-50%);
-  color: #9aabbd; font-size: 14px; font-weight: 600;
-}
-.node.dim { opacity: .38; }
-.node.out-node { border-color: #b9e3d8; background: var(--accent-soft); }
-.node.out-node b { color: #075e50; }
-.flow.direct .pll-only { display: none; }
+svg.tree { display: block; width: 100%; min-width: 1000px; height: auto; }
+.tree text { font-family: inherit; }
+.tree .lane-label { fill: #738394; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; }
+.tree .box { fill: #ffffff; stroke: #cbd7e3; stroke-width: 1.2; transition: fill .15s, stroke .15s; }
+.tree .g.main .box { fill: #f8fafc; }
+.tree .g.active .box { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+.tree .g.active .box.pin { fill: #d9f2ec; stroke: var(--accent-2); stroke-width: 1.9; }
+.tree .g .box.load-pass { fill: #ecfaf4; stroke: #6fbfa0; }
+.tree .g .box.load-warn { fill: #fff7ea; stroke: #d7a35a; }
+.tree .g.off { opacity: .42; }
+.tree .g.off .box { fill: #f8fafc; stroke-dasharray: 3 3; }
+.tree .t-label { fill: #6b7b8c; font-size: 10px; }
+.tree .t-value { fill: #17222e; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tree .t-sub { fill: #7a8a9a; font-size: 9.5px; }
+.tree .g.active .t-label { fill: #0b6b5b; }
+.tree .g.active .t-value { fill: #064e3b; }
+.tree .g.active .t-sub { fill: #2d7a6d; }
+.tree .edge { stroke: #b8c7d6; stroke-width: 1.6; fill: none; }
+.tree .edge.active { stroke: var(--accent); stroke-width: 2.1; }
+.tree .edge.off { opacity: .35; stroke-dasharray: 3 3; }
+.tree .arrow { fill: #b8c7d6; }
+.tree .arrow.active { fill: var(--accent); }
+.tree .arrow.off { opacity: .35; }
 
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
 table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
@@ -218,8 +229,7 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
   .panel { padding: 16px 14px 14px; border-radius: 12px; }
   .grid { grid-template-columns: 1fr; }
   .metrics { grid-template-columns: 1fr; }
-  .flow { gap: 8px 18px; }
-  .node { min-width: 80px; }
+  .tree-wrap { padding: 6px; }
 }
 
   </style>
@@ -320,26 +330,14 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
   </section>
 
   <section class="panel">
-    <h2>时钟链</h2>
-    <div class="subchain">
-      <span class="sub-title">主时钟（仅显示）</span>
-      <span class="chain-inline">SYSCLK <b id="chainSys">—</b></span>
-      <span class="arrow-inline">→</span>
-      <span class="chain-inline">HCLK <b id="chainHclk">—</b></span>
-      <span class="arrow-inline">→</span>
-      <span class="chain-inline">PCLK <b id="chainPclk">—</b></span>
+    <h2>时钟树 <span id="chainMeta" class="head-meta"></span></h2>
+    <div class="tree-legend">
+      <span><i class="lg lg-on"></i>高亮 = 当前选中方案的 MCO 路径</span>
+      <span><i class="lg lg-main"></i>灰蓝 = 仅展示的主时钟链</span>
+      <span>点击候选表任意一行可切换高亮路径</span>
     </div>
-    <div class="flow" id="mcoFlow">
-      <div class="node" id="nodeSrc"><small>源频率</small><b id="chSrc">—</b></div>
-      <div class="node pll-only" id="nodePre"><small>÷ 预分频</small><b id="chPre">—</b></div>
-      <div class="node pll-only" id="nodeM"><small>PLLM</small><b id="chM">—</b></div>
-      <div class="node pll-only" id="nodeRef"><small>ref</small><b id="chRef">—</b></div>
-      <div class="node pll-only" id="nodeN"><small>× PLLN</small><b id="chN">—</b></div>
-      <div class="node pll-only" id="nodeVco"><small>VCO</small><b id="chVco">—</b></div>
-      <div class="node pll-only" id="nodeTap"><small id="chTapLabel">PLL ÷</small><b id="chTap">—</b></div>
-      <div class="node pll-only" id="nodePo"><small>PLL 输出</small><b id="chPo">—</b></div>
-      <div class="node" id="nodeK"><small>MCO ÷</small><b id="chK">—</b></div>
-      <div class="node out-node" id="nodeOut"><small>MCO 输出</small><b id="chOut">—</b></div>
+    <div class="tree-wrap">
+      <svg id="clockTree" class="tree" viewBox="0 0 1180 230" role="img" aria-label="主时钟链与 MCO 支路时钟树"></svg>
     </div>
     <div class="hint" id="chainNote">PLL 输出抽头与 MCO 预分频均由求解器枚举；主时钟链不参与本次 MCO 求解。</div>
   </section>
@@ -1424,7 +1422,7 @@ function syncUi() {
   $('customVcoWrap').hidden = p.id !== 'custom';
   updateTapOptions();
   renderCons();
-  renderChain();
+  renderChain(null, p, state.pin, readInputs());
 }
 
 function updateTapOptions() {
@@ -1782,45 +1780,145 @@ function showEmpty(msg, p, pin) {
   renderChain(null, p || state.profile, pin || state.pin, readInputs());
 }
 
-function renderChain(cand, p, pin, inp) {
-  const sys = inp && Number.isFinite(inp.sysclk) && inp.sysclk > 0 ? inp.sysclk : 0;
-  const ahb = inp && inp.ahb >= 1 ? inp.ahb : 1;
-  const apb = inp && inp.apb >= 1 ? inp.apb : 1;
-  $('chainSys').textContent = sys > 0 ? `${formatFreq(sys, 3)} MHz` : '—';
-  $('chainHclk').textContent = sys > 0 ? `${formatFreq(sys / ahb, 3)} MHz` : '—';
-  $('chainPclk').textContent = sys > 0 ? `${formatFreq(sys / ahb / apb, 3)} MHz` : '—';
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
 
-  const flow = $('mcoFlow');
+function treeBox(b, x, y, w, h, active, extraCls, off) {
+  const gCls = ['g', active ? 'active' : '', off ? 'off' : ''].filter(Boolean).join(' ');
+  const rCls = ['box', extraCls || ''].filter(Boolean).join(' ');
+  const compact = h <= 56;
+  const labelY = y + (compact ? 15 : 17);
+  const valueY = y + (compact ? 33 : 37);
+  const subY = y + (compact ? 46 : 53);
+  return `<g class="${gCls}">` +
+    `<rect class="${rCls}" x="${x}" y="${y}" width="${w}" height="${h}" rx="9"/>` +
+    `<text class="t-label" x="${x + 10}" y="${labelY}">${esc(b.label)}</text>` +
+    `<text class="t-value" x="${x + 10}" y="${valueY}">${esc(b.value)}</text>` +
+    (b.sub ? `<text class="t-sub" x="${x + 10}" y="${subY}">${esc(b.sub)}</text>` : '') +
+    `</g>`;
+}
+
+function treeEdge(x1, x2, y, active, off) {
+  const cls = active ? 'active' : (off ? 'off' : '');
+  return `<line class="edge ${cls}" x1="${x1 + 3}" y1="${y}" x2="${x2 - 9}" y2="${y}"/>` +
+    `<polygon class="arrow ${cls}" points="${x2 - 9},${y - 4} ${x2 - 1},${y} ${x2 - 9},${y + 4}"/>`;
+}
+
+function treeLoadBox(cand) {
+  if (!cand) return { label: '目标负载', value: '—', sub: '等待求解' };
+  if ($('adsCheck') && $('adsCheck').checked) {
+    const a = checkAds1230(cand.out);
+    return {
+      label: 'ADS1230',
+      value: `${formatFreq(a.dataRate, 4)} SPS`,
+      sub: a.pass ? '✓ ±1 Hz 内' : '✗ 超 ±1 Hz',
+      cls: a.pass ? 'load-pass' : 'load-warn'
+    };
+  }
+  return { label: '目标负载', value: '外设', sub: '按需配置' };
+}
+
+function renderChain(cand, p, pin, inp) {
+  p = p || state.profile || findProfile($('mcu').value);
+  pin = pin || state.pin || findPin(p, $('pin').value);
+  inp = inp || readInputs();
+  const svg = $('clockTree');
+  if (!svg) return;
+
+  const sys = Number.isFinite(inp.sysclk) && inp.sysclk > 0 ? inp.sysclk : 0;
+  const ahb = inp.ahb >= 1 ? inp.ahb : 1;
+  const apb = inp.apb >= 1 ? inp.apb : 1;
+  const srcF = inp.srcF > 0 ? inp.srcF : state.srcF;
+  const parts = [];
+
+  /* 主时钟链（仅展示，不参与 MCO 求解） */
+  const top = [
+    { label: 'SYSCLK', value: sys > 0 ? `${formatFreq(sys, 3)} MHz` : '—', sub: '系统时钟（输入）' },
+    { label: 'AHB 分频 · HPRE', value: `÷${formatFreq(ahb, 3)}`, sub: 'HCLK = SYSCLK ÷ HPRE' },
+    { label: 'HCLK', value: sys > 0 ? `${formatFreq(sys / ahb, 3)} MHz` : '—', sub: 'AHB 总线时钟' },
+    { label: 'APB 分频 · PPRE', value: `÷${formatFreq(apb, 3)}`, sub: 'PCLK = HCLK ÷ PPRE' },
+    { label: 'PCLK', value: sys > 0 ? `${formatFreq(sys / ahb / apb, 3)} MHz` : '—', sub: 'APB 外设时钟' }
+  ];
+  parts.push('<text class="lane-label" x="36" y="21">主时钟链（仅显示，不参与 MCO 求解）</text>');
+  const topW = 202, topGap = 24, topY = 34, topH = 54;
+  top.forEach((b, i) => {
+    const x = 36 + i * (topW + topGap);
+    parts.push(treeBox(b, x, topY, topW, topH, false, 'main', false));
+    if (i < top.length - 1) parts.push(treeEdge(x + topW, x + topW + topGap, topY + topH / 2, false, false));
+  });
+
+  const meta = $('chainMeta');
+  const note = $('chainNote');
+  if (meta) meta.textContent = cand ? `${cand.direct ? '源直通' : '经 PLL'} · ${pin.id}` : '等待求解';
+
   if (!cand) {
-    flow.classList.remove('direct');
-    for (const id of ['chSrc', 'chPre', 'chM', 'chRef', 'chN', 'chVco', 'chTap', 'chPo', 'chK', 'chOut']) $(id).textContent = '—';
-    $('chTapLabel').textContent = 'PLL ÷';
-    $('chainNote').textContent = '尚无方案：调整输入后点击“求解”。';
+    parts.push('<text class="lane-label" x="36" y="122">MCO 支路（等待求解）</text>');
+    const empty = [
+      { label: '源频率', value: '—', sub: '等待输入' },
+      { label: 'PLLM', value: '—', sub: '参考输入分频' },
+      { label: 'PLL 参考', value: '—', sub: `${p.pll ? `${p.pll.refMin}–${p.pll.refMax} MHz` : '不使用 PLL'}` },
+      { label: 'PLLN', value: '—', sub: 'VCO = ref × N' },
+      { label: 'VCO', value: '—', sub: '压控振荡器' },
+      { label: 'PLL 抽头', value: '—', sub: pin.pllSources.length ? pin.pllSources.map((s) => s.tap).filter((v, i, a) => a.indexOf(v) === i).join('/') : '—' },
+      { label: 'PLL 输出', value: '—', sub: '抽头分频后' },
+      { label: 'MCO 分频', value: '—', sub: '预分频' },
+      { label: `${pin.id} 输出`, value: '—', sub: `≤ ${pin.maxOut} MHz` },
+      { label: '目标负载', value: '—', sub: '等待求解' }
+    ];
+    const w = 96, gap = 16, y = 136;
+    empty.forEach((b, i) => {
+      const x = 36 + i * (w + gap);
+      parts.push(treeBox(b, x, y, w, 64, false, '', true));
+      if (i < empty.length - 1) parts.push(treeEdge(x + w, x + w + gap, y + 32, false, true));
+    });
+    svg.innerHTML = parts.join('');
+    note.textContent = '尚无方案：调整输入后点击“求解”。';
     return;
   }
-
-  $('chSrc').textContent = `${formatFreq(state.srcF, 4)} MHz`;
 
   if (cand.direct) {
-    flow.classList.add('direct');
-    $('chK').textContent = `÷${divText(cand.k)}`;
-    $('chOut').textContent = `${formatFreq(cand.out, 6)} MHz`;
-    $('chainNote').textContent = `源直通：${formatFreq(state.srcF, 4)} MHz ÷ ${divText(cand.k)} = ${formatFreq(cand.out, 6)} MHz（MCO ≤ ${pin.maxOut} MHz）。`;
+    parts.push('<text class="lane-label" x="36" y="122">MCO 支路 · 源直通（不经过 PLL）</text>');
+    const items = [
+      { label: '直通源频率', value: srcF > 0 ? `${formatFreq(srcF, 6)} MHz` : '—', sub: '直接送入 MCO' },
+      { label: 'MCO 分频', value: `÷${divText(cand.k)}`, sub: isEvenDuty(cand.k) ? '50% 占空比' : '非 50% 占空比' },
+      { label: `${pin.id} 输出`, value: `${formatFreq(cand.out, 6)} MHz`, sub: `≤ ${pin.maxOut} MHz`, cls: 'pin' },
+      treeLoadBox(cand)
+    ];
+    const w = 254, gap = 28, total = items.length * w + (items.length - 1) * gap;
+    const x0 = Math.round((1180 - total) / 2), y = 136;
+    items.forEach((b, i) => {
+      const x = x0 + i * (w + gap);
+      parts.push(treeBox(b, x, y, w, 64, true, b.cls || '', false));
+      if (i < items.length - 1) parts.push(treeEdge(x + w, x + w + gap, y + 32, true, false));
+    });
+    svg.innerHTML = parts.join('');
+    note.textContent = `源直通：${formatFreq(srcF, 6)} MHz ÷ ${divText(cand.k)} = ${formatFreq(cand.out, 6)} MHz（MCO 引脚 ≤ ${pin.maxOut} MHz；高亮 = 当前选中方案）。`;
     return;
   }
 
-  flow.classList.remove('direct');
-  $('chPre').textContent = `÷${cand.preDiv}`;
-  $('chM').textContent = `÷${cand.m}`;
-  $('chRef').textContent = `${formatFreq(cand.ref, 4)} MHz`;
-  $('chN').textContent = `×${cand.n}`;
-  $('chVco').textContent = `${formatFreq(cand.vco, 3)} MHz`;
-  $('chTapLabel').textContent = `${cand.tapLabel.split('（')[0].trim()} ÷`;
-  $('chTap').textContent = cand.postDiv > 1 ? `÷${divText(cand.p)} → ÷${cand.postDiv}` : `÷${divText(cand.p)}`;
-  $('chPo').textContent = `${formatFreq(cand.po, 4)} MHz`;
-  $('chK').textContent = `÷${divText(cand.k)}`;
-  $('chOut').textContent = `${formatFreq(cand.out, 6)} MHz`;
-  $('chainNote').textContent = `公式：${formatFreq(state.srcF, 4)} MHz${cand.preDiv > 1 ? ' ÷ ' + cand.preDiv : ''} ÷ M ${cand.m} = ref ${formatFreq(cand.ref, 4)} MHz × N ${cand.n} = VCO ${formatFreq(cand.vco, 3)} MHz ÷ ${divText(cand.p)}${cand.postDiv > 1 ? ' ÷ ' + cand.postDiv : ''} = ${formatFreq(cand.po, 4)} MHz（${cand.tapLabel}）÷ MCO ${divText(cand.k)} = ${formatFreq(cand.out, 6)} MHz。`;
+  parts.push('<text class="lane-label" x="36" y="122">MCO 支路 · 经 PLL（高亮 = 当前选中方案）</text>');
+  const tapShort = cand.tapLabel.split('（')[0].trim();
+  const items = [
+    { label: '源频率', value: `${formatFreq(srcF, 4)} MHz`, sub: `÷${divText(cand.preDiv)} → PLLM` },
+    { label: 'PLLM', value: `÷${cand.m}`, sub: `源 ÷ ${formatFreq(cand.preDiv * cand.m, 3)}` },
+    { label: 'PLL 参考', value: `${formatFreq(cand.ref, 4)} MHz`, sub: `${p.pll.refMin}–${p.pll.refMax} MHz` },
+    { label: 'PLLN', value: `×${cand.n}`, sub: 'ref × N → VCO' },
+    { label: 'VCO', value: `${formatFreq(cand.vco, 3)} MHz`, sub: cand.band },
+    { label: 'PLL 抽头', value: `÷${divText(cand.p)}${cand.postDiv > 1 ? '→÷' + cand.postDiv : ''}`, sub: tapShort },
+    { label: 'PLL 输出', value: `${formatFreq(cand.po, 4)} MHz`, sub: '抽头分频后' },
+    { label: 'MCO 分频', value: `÷${divText(cand.k)}`, sub: isEvenDuty(cand.k) ? '50% 占空比' : '非 50% 占空比' },
+    { label: `${pin.id} 输出`, value: `${formatFreq(cand.out, 6)} MHz`, sub: `≤ ${pin.maxOut} MHz`, cls: 'pin' },
+    treeLoadBox(cand)
+  ];
+  const w = 96, gap = 16, y = 136;
+  items.forEach((b, i) => {
+    const x = 36 + i * (w + gap);
+    parts.push(treeBox(b, x, y, w, 64, true, b.cls || '', false));
+    if (i < items.length - 1) parts.push(treeEdge(x + w, x + w + gap, y + 32, true, false));
+  });
+  svg.innerHTML = parts.join('');
+  note.textContent = `公式：${formatFreq(srcF, 4)} MHz${cand.preDiv > 1 ? ' ÷ ' + cand.preDiv : ''} ÷ M ${cand.m} = ref ${formatFreq(cand.ref, 4)} MHz × N ${cand.n} = VCO ${formatFreq(cand.vco, 3)} MHz ÷ ${divText(cand.p)}${cand.postDiv > 1 ? ' ÷ ' + cand.postDiv : ''} = ${formatFreq(cand.po, 4)} MHz（${cand.tapLabel}）÷ MCO ${divText(cand.k)} = ${formatFreq(cand.out, 6)} MHz。`;
 }
 
 function selectedCandidate() {

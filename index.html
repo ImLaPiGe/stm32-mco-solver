@@ -103,26 +103,14 @@
   </section>
 
   <section class="panel">
-    <h2>时钟链</h2>
-    <div class="subchain">
-      <span class="sub-title">主时钟（仅显示）</span>
-      <span class="chain-inline">SYSCLK <b id="chainSys">—</b></span>
-      <span class="arrow-inline">→</span>
-      <span class="chain-inline">HCLK <b id="chainHclk">—</b></span>
-      <span class="arrow-inline">→</span>
-      <span class="chain-inline">PCLK <b id="chainPclk">—</b></span>
+    <h2>时钟树 <span id="chainMeta" class="head-meta"></span></h2>
+    <div class="tree-legend">
+      <span><i class="lg lg-on"></i>高亮 = 当前选中方案的 MCO 路径</span>
+      <span><i class="lg lg-main"></i>灰蓝 = 仅展示的主时钟链</span>
+      <span>点击候选表任意一行可切换高亮路径</span>
     </div>
-    <div class="flow" id="mcoFlow">
-      <div class="node" id="nodeSrc"><small>源频率</small><b id="chSrc">—</b></div>
-      <div class="node pll-only" id="nodePre"><small>÷ 预分频</small><b id="chPre">—</b></div>
-      <div class="node pll-only" id="nodeM"><small>PLLM</small><b id="chM">—</b></div>
-      <div class="node pll-only" id="nodeRef"><small>ref</small><b id="chRef">—</b></div>
-      <div class="node pll-only" id="nodeN"><small>× PLLN</small><b id="chN">—</b></div>
-      <div class="node pll-only" id="nodeVco"><small>VCO</small><b id="chVco">—</b></div>
-      <div class="node pll-only" id="nodeTap"><small id="chTapLabel">PLL ÷</small><b id="chTap">—</b></div>
-      <div class="node pll-only" id="nodePo"><small>PLL 输出</small><b id="chPo">—</b></div>
-      <div class="node" id="nodeK"><small>MCO ÷</small><b id="chK">—</b></div>
-      <div class="node out-node" id="nodeOut"><small>MCO 输出</small><b id="chOut">—</b></div>
+    <div class="tree-wrap">
+      <svg id="clockTree" class="tree" viewBox="0 0 1180 230" role="img" aria-label="主时钟链与 MCO 支路时钟树"></svg>
     </div>
     <div class="hint" id="chainNote">PLL 输出抽头与 MCO 预分频均由求解器枚举；主时钟链不参与本次 MCO 求解。</div>
   </section>
