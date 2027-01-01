@@ -51,10 +51,12 @@ test('F4 / F7 MCO prescalers are only 1..5 and PLLP is 2/4/6/8', () => {
     }
     const best = res.candidates[0];
     assert.ok(Math.abs(best.out - 12.5) < 1e-9, `${id} should hit 12.5 MHz exactly`);
+    // Same MCO error: CPU potential wins. VCO 250 / P4 = 62.5 MHz, MCO /5 = 12.5 MHz.
     assert.equal(best.m, 4);
-    assert.equal(best.n, 50); // VCO 100 / P2 = 50, MCO /4 = 12.5; lower VCO wins the tie
-    assert.equal(best.p, 2);
-    assert.equal(best.k, 4);
+    assert.equal(best.n, 125);
+    assert.equal(best.p, 4);
+    assert.equal(best.k, 5);
+    assert.ok(Math.abs(best.cpuFreq - 62.5) < 1e-9, `${id} CPU potential ${best.cpuFreq}`);
   }
 });
 
@@ -274,6 +276,88 @@ test('every profile/pin can solve its default PLL path (where a PLL exists) with
       for (const c of res.candidates) {
         const v = validateCandidate(p, pin.id, c);
         assert.equal(v.ok, true, `${p.id}/${pin.id}: ${v.reasons.join('; ')} ${JSON.stringify(c)}`);
+        if (c.cpuFreq != null) assert.ok(c.cpuFreq <= p.cpuMax + 1e-9, `${p.id}/${pin.id} cpu ${c.cpuFreq} > ${p.cpuMax}`);
+      }
+    }
+  }
+});
+
+test('same MCO error ranks higher CPU potential first without exceeding CPU max', () => {
+  // L4 target 5 MHz has exact outputs at po=5/10/20/40/80; CPU max 80 => /16 + po 80 wins.
+  const l4 = solve('l4', 'MCO1', { path: 'pll', srcF: 16, target: 5 });
+  assertAllValid(l4.res, l4.p, 'MCO1');
+  const lb = l4.res.candidates[0];
+  assert.ok(Math.abs(lb.err) < 1e-12);
+  assert.equal(lb.k, 16);
+  assert.ok(Math.abs(lb.po - 80) < 1e-9);
+  assert.ok(Math.abs(lb.cpuFreq - 80) < 1e-9);
+
+  // H743 MCO1 (PLL1Q) exact 4.9152 MHz shares VCO 614.4 with PLL1P; P/2 => 307.2 CPU.
+  const h7 = solve('h743', 'MCO1', { path: 'pll', srcF: 12, target: 4.9152 });
+  assertAllValid(h7.res, h7.p, 'MCO1');
+  const hb = h7.res.candidates[0];
+  assert.ok(Math.abs(hb.err) < 1e-12);
+  assert.ok(Math.abs(hb.cpuFreq - 307.2) < 1e-6, `H743 CPU ${hb.cpuFreq}`);
+
+  // H5 MCO1 (PLL1Q) with PLL1P divider range 2..128: VCO 614.4 / P3 = 204.8 CPU (P2 would exceed 250).
+  const h5 = solve('h5', 'MCO1', { path: 'pll', srcF: 12, target: 4.9152 });
+  assertAllValid(h5.res, h5.p, 'MCO1');
+  const h5b = h5.res.candidates[0];
+  assert.ok(Math.abs(h5b.cpuFreq - 204.8) < 1e-6, `H5 CPU ${h5b.cpuFreq}`);
+
+  // H5 MCO2 PLL2P exact candidate leaves PLL1 independent for CPU (H5 PLL1P can reach 250 with 12 MHz).
+  const h5m2 = solve('h5', 'MCO2', { path: 'pll', srcF: 12, target: 4.9152 });
+  assertAllValid(h5m2.res, h5m2.p, 'MCO2');
+  const h5m2b = h5m2.res.candidates[0];
+  assert.ok(Math.abs(h5m2b.err) < 1e-12);
+  assert.equal(h5m2b.tapKey, 'pll2p');
+  assert.ok(Math.abs(h5m2b.cpuFreq - 250) < 1e-6, `H5 MCO2 CPU ${h5m2b.cpuFreq}`);
+
+  // H743 MCO2 PLL2P exact candidate: independent PLL1 max is 418 MHz for 12 MHz source (VCO 836 / P2).
+  const h7m2 = solve('h743', 'MCO2', { path: 'pll', srcF: 12, target: 4.9152 });
+  assertAllValid(h7m2.res, h7m2.p, 'MCO2');
+  const h7m2b = h7m2.res.candidates[0];
+  assert.ok(Math.abs(h7m2b.err) < 1e-12);
+  assert.equal(h7m2b.tapKey, 'pll2p');
+  assert.ok(Math.abs(h7m2b.cpuFreq - 418) < 1e-6, `H743 MCO2 CPU ${h7m2b.cpuFreq}`);
+
+  // U5: CPU=SYSCLK=PLL1R=MCO source; potential is po and never above 160 MHz.
+  const u5 = solve('u5', 'MCO1', { path: 'pll', srcF: 16, target: 4.9152 });
+  assertAllValid(u5.res, u5.p, 'MCO1');
+  for (const c of u5.res.candidates) {
+    if (c.cpuFreq != null) assert.ok(c.cpuFreq <= 160 + 1e-9);
+  }
+
+  // F1: CPU from PLLCLK = VCO (MCO path has fixed /2); potential <= 72.
+  const f1 = solve('f103', 'MCO1', { path: 'pll', srcF: 8, target: 8 });
+  assertAllValid(f1.res, f1.p, 'MCO1');
+  const f1b = f1.res.candidates[0];
+  assert.ok(f1b.cpuFreq == null || Math.abs(f1b.cpuFreq - f1b.vco) < 1e-9);
+  assert.ok(f1b.cpuFreq == null || f1b.cpuFreq <= 72 + 1e-9);
+
+  // Custom profile has no reliable CPU limit: never reports a CPU frequency.
+  const cu = solve('custom', 'MCO1', { path: 'pll', srcF: 12, target: 4.9152, limit: 30 });
+  assert.ok(cu.res.candidates.every((c) => c.cpuFreq == null));
+
+  // Direct candidates never report a CPU frequency.
+  const dr = solve('f4', 'MCO1', { path: 'direct', srcF: 8, target: 4 });
+  assert.ok(dr.res.candidates.every((c) => c.cpuFreq == null));
+
+  // Ordering invariant: error ascending first; within equal error, CPU potential descending (null last).
+  for (const [id, pin, srcF, target] of [
+    ['l4', 'MCO1', 16, 5], ['h743', 'MCO1', 12, 4.9152], ['h5', 'MCO2', 12, 4.9152], ['u5', 'MCO1', 16, 4.9152]
+  ]) {
+    const r = solve(id, pin, { path: 'pll', srcF, target, limit: 100 });
+    const tol = Math.max(1e-12, target * 1e-12);
+    for (let i = 0; i + 1 < r.res.candidates.length; i++) {
+      const a = r.res.candidates[i];
+      const b = r.res.candidates[i + 1];
+      if (Math.abs(a.err - b.err) > tol) {
+        assert.ok(a.err < b.err, `${id} error ordering broken at ${i}`);
+      } else {
+        const ca = a.cpuFreq == null ? -1 : a.cpuFreq;
+        const cb = b.cpuFreq == null ? -1 : b.cpuFreq;
+        assert.ok(ca >= cb - 1e-9, `${id} CPU ordering broken at ${i}: ${ca} < ${cb}`);
       }
     }
   }

@@ -240,7 +240,7 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
   <header class="hero-head">
     <div class="kicker">Open Source · STM32 Clock Tree Solver</div>
     <h1>STM32 MCO 时钟求解器</h1>
-    <p>按各系列真实的 <b>PLL 参考输入 / VCO 频段 / PLL 抽头分频 / MCO 预分频</b> 约束枚举，直接给出可落到寄存器的 MCO 输出频率与误差。内置 F1 / F4 / F7 / L4 / L4+ / L5 / G0 / G0B / G4 / WB / WL / H5 / H7 / U5 / C0，并支持自定义档。</p>
+    <p>按各系列真实的 <b>PLL 参考输入 / VCO 频段 / PLL 抽头分频 / MCO 预分频</b> 约束枚举，直接给出可落到寄存器的 MCO 输出频率与误差；同一 MCO 误差下自动优先 CPU 主频潜力更高且不超过芯片上限的方案。内置 F1 / F4 / F7 / L4 / L4+ / L5 / G0 / G0B / G4 / WB / WL / H5 / H7 / U5 / C0，并支持自定义档。</p>
   </header>
 
   <section class="panel">
@@ -322,6 +322,7 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
         <div class="metric"><span>相对误差</span><strong id="bestErr">—</strong></div>
         <div class="metric"><span>PLL 参考输入</span><strong id="bestRef">—</strong></div>
         <div class="metric"><span>VCO / 档位</span><strong id="bestVco">—</strong></div>
+        <div class="metric"><span>CPU 主频潜力</span><strong id="bestCpu">—</strong></div>
         <div class="metric"><span>占空比</span><strong id="bestDuty">—</strong></div>
       </div>
     </div>
@@ -349,7 +350,7 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
         <thead>
           <tr>
             <th>#</th><th>路径 / 抽头</th><th>预分频</th><th>M</th><th>Ref<br>MHz</th><th>档位</th>
-            <th>N</th><th>VCO<br>MHz</th><th>PLL÷</th><th>Post÷</th><th>PLL Out<br>MHz</th>
+            <th>N</th><th>VCO<br>MHz</th><th>CPU 主频<br>MHz</th><th>PLL÷</th><th>Post÷</th><th>PLL Out<br>MHz</th>
             <th>MCO÷</th><th>输出<br>MHz</th><th>误差<br>ppm</th><th>占空比 / 备注</th>
           </tr>
         </thead>
@@ -1024,6 +1025,38 @@ const PROFILES = [
   }
 ];
 
+// 各系列最高 CPU 主频（SYSCLK）上限与 CPU 时钟抽头说明：用于在 MCO 误差相同的方案中优先展示 CPU 主频潜力更高的方案。
+// 未列出的自定义档没有可靠上限，保持 null 不参与 CPU 排序。
+const CPU_INFO = {
+  f103: { max: 72, fromVco: true }, // F1 SYSCLK=PLLCLK；MCO 输出为 PLLCLK/2，故 CPU 主频取 VCO
+  f4: { max: 168 }, // 保守取组内 F405/407 等的 168 MHz；F427/437/439 等 180 MHz 料号请按具体数据手册核对
+  f411: { max: 100 },
+  f7: { max: 216 },
+  l4: { max: 80 },
+  l4p: { max: 120 },
+  l5: { max: 110 },
+  g0: { max: 64 },
+  g0b: { max: 64, tapKey: 'pllr' }, // PLLR 独立抽头提供 CPU 时钟
+  g4: { max: 170 },
+  wb: { max: 64 },
+  wl: { max: 48, tapKey: 'pllr' },
+  h5: { max: 250, tapKey: 'pll1p' }, // H5 SYSCLK 取 PLL1P
+  h743: { max: 480, tapKey: 'pll1p' }, // H7 SYSCLK 取 PLL1P
+  h743_960: { max: 480, tapKey: 'pll1p' },
+  h723: { max: 550, tapKey: 'pll1p' },
+  h7rs: { max: 550, tapKey: 'pll1p' },
+  u5: { max: 160 }, // U5 SYSCLK 取 PLL1R，MCO1 同源 PLL1R
+  c0: { max: 48 }
+};
+for (const p of PROFILES) {
+  const c = CPU_INFO[p.id];
+  if (c) {
+    p.cpuMax = c.max;
+    if (c.tapKey) p.cpuTapKey = c.tapKey;
+    if (c.fromVco) p.cpuFromVco = true;
+  }
+}
+
 function findProfile(id) {
   return PROFILES.find((p) => p.id === id) || PROFILES[0];
 }
@@ -1089,10 +1122,87 @@ function pickBand(pll, ref, vco) {
   return null;
 }
 
+const independentCpuCache = new Map();
+
+/** Highest CPU (SYSCLK) frequency reachable on PLL1 from srcF, independent of MCO PLL2 config. */
+function maxIndependentCpu(profile, srcF) {
+  if (!profile || !profile.pll || !profile.cpuTapKey || !Number.isFinite(srcF) || srcF <= 0) return null;
+  if (!Number.isFinite(profile.cpuMax) || profile.cpuMax <= 0) return null;
+  const key = `${profile.id}|${srcF}`;
+  if (independentCpuCache.has(key)) return independentCpuCache.get(key);
+  const src = (profile.pins || []).flatMap((pn) => pn.pllSources || []).find((s) => s.key === profile.cpuTapKey);
+  let best = null;
+  if (src) {
+    const cap = Math.min(profile.cpuMax, src.outMax || profile.cpuMax);
+    const pll = profile.pll;
+    const preDivs = Array.isArray(pll.preDiv) && pll.preDiv.length ? pll.preDiv : [1];
+    const postDiv = src.postDiv || 1;
+    for (const preDiv of preDivs) {
+      const preOut = srcF / preDiv;
+      for (let m = pll.mMin; m <= pll.mMax; m++) {
+        const ref = preOut / m;
+        if (ref < pll.refMin - 1e-9 || ref > pll.refMax + 1e-9) continue;
+        for (let n = pll.nMin; n <= pll.nMax; n++) {
+          const vco = ref * n;
+          if (!pickBand(pll, ref, vco)) continue;
+          for (const pv of src.div || []) {
+            if (src.parityEven && pv % 2 === 1) continue;
+            const f = vco / pv / postDiv;
+            if (f <= cap + 1e-9 && (best == null || f > best)) best = f;
+          }
+        }
+      }
+    }
+  }
+  independentCpuCache.set(key, best);
+  return best;
+}
+
+/**
+ * Estimate the highest CPU (SYSCLK) frequency that can be reached together with
+ * a candidate MCO configuration, without exceeding the profile's CPU limit.
+ * Returns null when the profile has no reliable CPU limit (e.g. custom).
+ *
+ * - Shared PLL (same tap as CPU, or another tap of PLL1): same VCO, choose a legal CPU divider.
+ * - H5/H7 MCO2 on PLL2P: CPU is on independent PLL1, so return PLL1's max for srcF.
+ */
+function estimateCpuFreq(profile, pin, cand, srcF) {
+  if (!profile || !cand || cand.direct) return null;
+  if (!Number.isFinite(profile.cpuMax) || profile.cpuMax <= 0) return null;
+  const max = profile.cpuMax;
+  if (profile.cpuFromVco) {
+    return cand.vco <= max + 1e-9 ? cand.vco : null;
+  }
+  const cpuKey = profile.cpuTapKey || cand.tapKey;
+  // H5/H7: candidate on PLL2 => CPU PLL1 is independent of the MCO PLL2 configuration.
+  if (profile.cpuTapKey && profile.cpuTapKey.startsWith('pll1') && !cand.tapKey.startsWith('pll1')) {
+    return maxIndependentCpu(profile, Number(srcF));
+  }
+  if (cpuKey === cand.tapKey) {
+    return cand.po <= max + 1e-9 ? cand.po : null;
+  }
+  // Candidate uses another tap of the same PLL: CPU tap can pick its own legal divider on this VCO.
+  const allSources = (profile.pins || []).flatMap((pn) => pn.pllSources || []);
+  const src = allSources.find((s) => s.key === cpuKey);
+  if (!src) return null;
+  const postDiv = src.postDiv || 1;
+  let best = null;
+  for (const pv of src.div || []) {
+    if (src.parityEven && pv % 2 === 1) continue;
+    const f = cand.vco / pv / postDiv;
+    if (f <= max + 1e-9 && (best == null || f > best)) best = f;
+  }
+  return best;
+}
+
 function compareCandidates(target) {
   const tol = Math.max(1e-12, Math.abs(target) * 1e-12);
   return (a, b) => {
     if (Math.abs(a.err - b.err) > tol) return a.err - b.err;
+    // 同一 MCO 误差下，CPU 主频潜力更高的方案优先（null 视为无潜力，排最后）。
+    const ca = a.cpuFreq == null ? -1 : a.cpuFreq;
+    const cb = b.cpuFreq == null ? -1 : b.cpuFreq;
+    if (Math.abs(ca - cb) > 1e-9) return cb - ca;
     if (a.dutyOk !== b.dutyOk) return a.dutyOk ? -1 : 1;
     if (a.direct !== b.direct) return a.direct ? -1 : 1;
     if (!a.direct && !b.direct) {
@@ -1152,6 +1262,7 @@ function solveCandidates(profile, options = {}) {
     cand.err = Math.abs(cand.out - target);
     cand.ppm = (cand.out - target) / target * 1e6;
     cand.dutyOk = isEvenDuty(cand.k);
+    cand.cpuFreq = estimateCpuFreq(profile, pin, cand, srcF);
     generated++;
     if (list.length >= limit && cmp(cand, list[list.length - 1]) >= 0) return;
     let i = list.length;
@@ -1478,6 +1589,7 @@ function renderCons() {
   }
   items.push([`${pin.id} 分频`, divSummary(pin.div)]);
   items.push(['MCO ≤', `${pin.maxOut} MHz`]);
+  if (p.cpuMax) items.push(['CPU 主频上限', `${p.cpuMax} MHz`]);
   for (const [k, v] of items) {
     const span = document.createElement('span');
     const a = document.createElement('span');
@@ -1631,6 +1743,11 @@ function renderBest(p, pin, b, target) {
   $('bestRef').textContent = b.direct ? '不经 PLL' : `${formatFreq(b.ref, 4)} MHz`;
   $('bestVco').textContent = b.direct ? '—' : `${formatFreq(b.vco, 3)} MHz / ${b.band}`;
   $('bestDuty').textContent = dutyText(b.k);
+  if ($('bestCpu')) {
+    $('bestCpu').textContent = !b.direct && b.cpuFreq != null
+      ? `${formatFreq(b.cpuFreq, 3)} MHz`
+      : '—';
+  }
 
   const box = $('bestChips');
   box.textContent = '';
@@ -1646,7 +1763,9 @@ function renderBest(p, pin, b, target) {
       ...(b.postDiv > 1 ? [['后置分频', `÷${b.postDiv}`]] : []),
       ['MCO 分频', `÷${divText(b.k)}`],
       ['VCO', `${formatFreq(b.vco, 3)} MHz`],
-      ['PLL 输出', `${formatFreq(b.po, 4)} MHz`]
+      ['PLL 输出', `${formatFreq(b.po, 4)} MHz`],
+      ...(!b.direct ? [[`CPU 主频潜力${p.cpuMax ? `（≤${p.cpuMax}）` : ''}`,
+        b.cpuFreq != null ? `${formatFreq(b.cpuFreq, 3)} MHz` : '—']] : [])
     ];
   for (const [k, v] of chips) {
     const c = document.createElement('span');
@@ -1704,6 +1823,7 @@ function makeRow(cand, idx, target) {
     cand.direct ? '—' : cand.band,
     cand.direct ? '—' : String(cand.n),
     cand.direct ? '—' : formatFreq(cand.vco, 3),
+    cand.direct || cand.cpuFreq == null ? '—' : formatFreq(cand.cpuFreq, 3),
     cand.direct ? '—' : divText(cand.p),
     cand.direct || cand.postDiv <= 1 ? '—' : `÷${cand.postDiv}`,
     cand.direct ? '—' : formatFreq(cand.po, 4),
@@ -1719,12 +1839,12 @@ function makeRow(cand, idx, target) {
       b.className = 'badge ' + (cand.direct ? 'direct' : 'pll');
       b.textContent = cand.direct ? '源直通' : cand.tapLabel;
       td.appendChild(b);
-    } else if (ci === 13) {
+    } else if (ci === 14) {
       td.textContent = text;
       td.className = 'num ' + errClass(ppm);
     } else {
       td.textContent = text;
-      if ([2, 3, 4, 6, 7, 8, 9, 10, 11, 12].includes(ci)) td.className = 'num';
+      if ([2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13].includes(ci)) td.className = 'num';
     }
     tr.appendChild(td);
   });
@@ -1771,6 +1891,7 @@ function showEmpty(msg, p, pin) {
   $('bestSub').textContent = '未找到可用组合';
   $('bestErr').textContent = '—'; $('bestErr').className = '';
   $('bestRef').textContent = '—'; $('bestVco').textContent = '—'; $('bestDuty').textContent = '—';
+  if ($('bestCpu')) $('bestCpu').textContent = '—';
   $('bestChips').textContent = '';
   const v = $('verdict');
   v.className = 'verdict warn';
@@ -1850,7 +1971,9 @@ function renderChain(cand, p, pin, inp) {
 
   const meta = $('chainMeta');
   const note = $('chainNote');
-  if (meta) meta.textContent = cand ? `${cand.direct ? '源直通' : '经 PLL'} · ${pin.id}` : '等待求解';
+  if (meta) meta.textContent = cand
+    ? `${cand.direct ? '源直通' : '经 PLL'} · ${pin.id}${!cand.direct && cand.cpuFreq != null ? ` · CPU 主频潜力 ${formatFreq(cand.cpuFreq, 3)} MHz` : ''}`
+    : '等待求解';
 
   if (!cand) {
     parts.push('<text class="lane-label" x="36" y="122">MCO 支路（等待求解）</text>');
@@ -1953,7 +2076,8 @@ function configText() {
       `PLL 抽头: ${c.tapLabel}，PLL 分频 ÷${divText(c.p)}${c.postDiv > 1 ? `，固定后置 ÷${c.postDiv}` : ''}`,
       `PLL 输出: ${formatFreq(c.po, 6)} MHz`,
       `MCO 预分频: ÷${divText(c.k)}`,
-      `MCO 输出: ${formatFreq(c.out, 6)} MHz`
+      `MCO 输出: ${formatFreq(c.out, 6)} MHz`,
+      `CPU 主频潜力: ${c.cpuFreq != null ? formatFreq(c.cpuFreq, 6) + ' MHz' : '—'}${p.cpuMax ? `（上限 ${p.cpuMax} MHz）` : ''}`
     );
   }
   lines.push(`相对误差: ${signed(c.ppm, 2)} ppm`);
@@ -2002,7 +2126,7 @@ function exportCsv() {
   const p = state.profile;
   const pin = state.pin;
   const header = [
-    'profile', 'pin', 'path', 'preDiv', 'M', 'ref_MHz', 'band', 'N', 'VCO_MHz', 'tapKey', 'tapLabel',
+    'profile', 'pin', 'path', 'preDiv', 'M', 'ref_MHz', 'band', 'N', 'VCO_MHz', 'cpuFreq_MHz', 'tapKey', 'tapLabel',
     'pllDiv', 'postDiv', 'pllOut_MHz', 'mcoDiv', 'out_MHz', 'error_ppm', 'duty_ok', 'duty_note'
   ];
   const lines = [header.join(',')];
@@ -2010,7 +2134,9 @@ function exportCsv() {
     lines.push([
       p.id, pin.id, c.direct ? 'direct' : 'pll', c.direct ? '' : c.preDiv, c.direct ? '' : c.m,
       c.direct ? '' : c.ref.toFixed(6), c.direct ? '' : c.band, c.direct ? '' : c.n,
-      c.direct ? '' : c.vco.toFixed(6), c.tapKey, c.tapLabel, c.direct ? '' : c.p, c.direct ? '' : c.postDiv,
+      c.direct ? '' : c.vco.toFixed(6),
+      c.direct || c.cpuFreq == null ? '' : c.cpuFreq.toFixed(6),
+      c.tapKey, c.tapLabel, c.direct ? '' : c.p, c.direct ? '' : c.postDiv,
       c.direct ? '' : c.po.toFixed(6), c.k, c.out.toFixed(8), c.ppm.toFixed(3),
       c.dutyOk ? '1' : '0', dutyText(c.k)
     ].map(csvEscape).join(','));

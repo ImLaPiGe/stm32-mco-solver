@@ -90,3 +90,27 @@ CMSIS 头文件示例：`STMicroelectronics/cmsis-device-g0` 的 `Include/stm32g
 - U5 PLL1R 1–128 连续与 MCO 分频 `/1,/2,/4,/8,/16`。
 - 直通与 PLL 路径不混排；`evenOnly` 过滤奇数 MCO 分频；自定义 VCO 范围生效；ADS1230 4.9152 MHz 校验。
 - 所有内置 profile 在每个引脚、PLL 路径下返回的候选均通过 `validateCandidate`。
+- CPU 主频潜力排序：同一 MCO 误差下按 CPU 潜力降序；各 profile 结果不超过 `cpuMax`；H743/H5 的 MCO1（PLL1Q）共享 VCO 的 CPU 抽头计算、H5/H7 的 MCO2（PLL2P）独立 PLL1 上限、L4 多档 MCO 分频选最高 CPU、U5/F1/自定义/直通边界。
+
+## 5. CPU 主频排序（2027-01-01 新增）
+
+排序键顺序：MCO 绝对误差（ppm 容差内视为相同）→ **CPU 主频潜力降序（null 最后）** → 占空比 50% → 直通优先 → ref 更接近 preferRef → VCO 更低 → PLL 分频更小 → MCO 分频更小。
+
+CPU 主频潜力 `cpuFreq` 的取值规则（`src/profiles.js` 的 `CPU_INFO` + `src/solver.js` 的 `estimateCpuFreq`）：
+
+| Profile | `cpuMax` (MHz) | CPU 时钟来源与潜力算法 |
+| --- | --- | --- |
+| `f103` | 72 | SYSCLK = PLLCLK = VCO；潜力取 `vco`（MCO 输出固定 /2） |
+| `f4` | 168 | SYSCLK = PLLP 输出 `po`；保守取组内 168 MHz 料号，不超过 168 才有效 |
+| `f411` | 100 | 同上，上限 100 |
+| `f7` | 216 | 同上，上限 216 |
+| `l4` / `l4p` / `l5` / `g4` / `g0` / `wb` | 80 / 120 / 110 / 170 / 64 / 64 | PLLR 输出 `po`（`po ≤ cpuMax` 才有效） |
+| `g0b` / `wl` | 64 / 48 | CPU 取 PLLR（独立于 MCO 的 PLLP/PLLQ）；候选用 PLLR 时取 `po`，用其他抽头时在同一 VCO 下枚举 PLLR 合法分频取最高 ≤ 上限 |
+| `h5` | 250 | SYSCLK = PLL1P（HAL 头确认）；MCO1（PLL1Q）与 PLL1P 共享 VCO，枚举 PLL1P 分频 2–128 取最高 ≤250；MCO2 用 PLL1P 时潜力 = `po`；用 PLL2P 时 PLL1 独立，按输入源求 PLL1 可达最高 |
+| `h743` / `h743_960` | 480 | 同上，PLL1P 偶数 2–128，上限 480 |
+| `h723` / `h7rs` | 550 | 同上，PLL1P 允许 1，上限 550 |
+| `u5` | 160 | SYSCLK = PLL1R（HAL 头确认 PLL1R 用于 system clock），与 MCO1 同源；潜力 = `po`（≤160 才有效） |
+| `c0` | 48 | 无 PLL；直通候选潜力为 null |
+| `custom` | — | 无可靠 CPU 上限，潜力为 null（不参与 CPU 排序） |
+
+展示位置：最佳方案指标卡 `CPU 主频潜力` 与 chips、时钟树标题 `chainMeta`、候选表独立列 `CPU 主频 MHz`、复制配置文本、CSV 的 `cpuFreq_MHz` 列。主时钟链顶部的 SYSCLK 输入仍是独立展示项，不自动改写。

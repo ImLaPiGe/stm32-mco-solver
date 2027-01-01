@@ -13,7 +13,7 @@
   <header class="hero-head">
     <div class="kicker">Open Source · STM32 Clock Tree Solver</div>
     <h1>STM32 MCO 时钟求解器</h1>
-    <p>按各系列真实的 <b>PLL 参考输入 / VCO 频段 / PLL 抽头分频 / MCO 预分频</b> 约束枚举，直接给出可落到寄存器的 MCO 输出频率与误差。内置 F1 / F4 / F7 / L4 / L4+ / L5 / G0 / G0B / G4 / WB / WL / H5 / H7 / U5 / C0，并支持自定义档。</p>
+    <p>按各系列真实的 <b>PLL 参考输入 / VCO 频段 / PLL 抽头分频 / MCO 预分频</b> 约束枚举，直接给出可落到寄存器的 MCO 输出频率与误差；同一 MCO 误差下自动优先 CPU 主频潜力更高且不超过芯片上限的方案。内置 F1 / F4 / F7 / L4 / L4+ / L5 / G0 / G0B / G4 / WB / WL / H5 / H7 / U5 / C0，并支持自定义档。</p>
   </header>
 
   <section class="panel">
@@ -95,6 +95,7 @@
         <div class="metric"><span>相对误差</span><strong id="bestErr">—</strong></div>
         <div class="metric"><span>PLL 参考输入</span><strong id="bestRef">—</strong></div>
         <div class="metric"><span>VCO / 档位</span><strong id="bestVco">—</strong></div>
+        <div class="metric"><span>CPU 主频潜力</span><strong id="bestCpu">—</strong></div>
         <div class="metric"><span>占空比</span><strong id="bestDuty">—</strong></div>
       </div>
     </div>
@@ -122,7 +123,7 @@
         <thead>
           <tr>
             <th>#</th><th>路径 / 抽头</th><th>预分频</th><th>M</th><th>Ref<br>MHz</th><th>档位</th>
-            <th>N</th><th>VCO<br>MHz</th><th>PLL÷</th><th>Post÷</th><th>PLL Out<br>MHz</th>
+            <th>N</th><th>VCO<br>MHz</th><th>CPU 主频<br>MHz</th><th>PLL÷</th><th>Post÷</th><th>PLL Out<br>MHz</th>
             <th>MCO÷</th><th>输出<br>MHz</th><th>误差<br>ppm</th><th>占空比 / 备注</th>
           </tr>
         </thead>

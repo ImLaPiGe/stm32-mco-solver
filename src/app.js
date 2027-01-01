@@ -167,6 +167,7 @@ function renderCons() {
   }
   items.push([`${pin.id} 分频`, divSummary(pin.div)]);
   items.push(['MCO ≤', `${pin.maxOut} MHz`]);
+  if (p.cpuMax) items.push(['CPU 主频上限', `${p.cpuMax} MHz`]);
   for (const [k, v] of items) {
     const span = document.createElement('span');
     const a = document.createElement('span');
@@ -320,6 +321,11 @@ function renderBest(p, pin, b, target) {
   $('bestRef').textContent = b.direct ? '不经 PLL' : `${formatFreq(b.ref, 4)} MHz`;
   $('bestVco').textContent = b.direct ? '—' : `${formatFreq(b.vco, 3)} MHz / ${b.band}`;
   $('bestDuty').textContent = dutyText(b.k);
+  if ($('bestCpu')) {
+    $('bestCpu').textContent = !b.direct && b.cpuFreq != null
+      ? `${formatFreq(b.cpuFreq, 3)} MHz`
+      : '—';
+  }
 
   const box = $('bestChips');
   box.textContent = '';
@@ -335,7 +341,9 @@ function renderBest(p, pin, b, target) {
       ...(b.postDiv > 1 ? [['后置分频', `÷${b.postDiv}`]] : []),
       ['MCO 分频', `÷${divText(b.k)}`],
       ['VCO', `${formatFreq(b.vco, 3)} MHz`],
-      ['PLL 输出', `${formatFreq(b.po, 4)} MHz`]
+      ['PLL 输出', `${formatFreq(b.po, 4)} MHz`],
+      ...(!b.direct ? [[`CPU 主频潜力${p.cpuMax ? `（≤${p.cpuMax}）` : ''}`,
+        b.cpuFreq != null ? `${formatFreq(b.cpuFreq, 3)} MHz` : '—']] : [])
     ];
   for (const [k, v] of chips) {
     const c = document.createElement('span');
@@ -393,6 +401,7 @@ function makeRow(cand, idx, target) {
     cand.direct ? '—' : cand.band,
     cand.direct ? '—' : String(cand.n),
     cand.direct ? '—' : formatFreq(cand.vco, 3),
+    cand.direct || cand.cpuFreq == null ? '—' : formatFreq(cand.cpuFreq, 3),
     cand.direct ? '—' : divText(cand.p),
     cand.direct || cand.postDiv <= 1 ? '—' : `÷${cand.postDiv}`,
     cand.direct ? '—' : formatFreq(cand.po, 4),
@@ -408,12 +417,12 @@ function makeRow(cand, idx, target) {
       b.className = 'badge ' + (cand.direct ? 'direct' : 'pll');
       b.textContent = cand.direct ? '源直通' : cand.tapLabel;
       td.appendChild(b);
-    } else if (ci === 13) {
+    } else if (ci === 14) {
       td.textContent = text;
       td.className = 'num ' + errClass(ppm);
     } else {
       td.textContent = text;
-      if ([2, 3, 4, 6, 7, 8, 9, 10, 11, 12].includes(ci)) td.className = 'num';
+      if ([2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13].includes(ci)) td.className = 'num';
     }
     tr.appendChild(td);
   });
@@ -460,6 +469,7 @@ function showEmpty(msg, p, pin) {
   $('bestSub').textContent = '未找到可用组合';
   $('bestErr').textContent = '—'; $('bestErr').className = '';
   $('bestRef').textContent = '—'; $('bestVco').textContent = '—'; $('bestDuty').textContent = '—';
+  if ($('bestCpu')) $('bestCpu').textContent = '—';
   $('bestChips').textContent = '';
   const v = $('verdict');
   v.className = 'verdict warn';
@@ -539,7 +549,9 @@ function renderChain(cand, p, pin, inp) {
 
   const meta = $('chainMeta');
   const note = $('chainNote');
-  if (meta) meta.textContent = cand ? `${cand.direct ? '源直通' : '经 PLL'} · ${pin.id}` : '等待求解';
+  if (meta) meta.textContent = cand
+    ? `${cand.direct ? '源直通' : '经 PLL'} · ${pin.id}${!cand.direct && cand.cpuFreq != null ? ` · CPU 主频潜力 ${formatFreq(cand.cpuFreq, 3)} MHz` : ''}`
+    : '等待求解';
 
   if (!cand) {
     parts.push('<text class="lane-label" x="36" y="122">MCO 支路（等待求解）</text>');
@@ -642,7 +654,8 @@ function configText() {
       `PLL 抽头: ${c.tapLabel}，PLL 分频 ÷${divText(c.p)}${c.postDiv > 1 ? `，固定后置 ÷${c.postDiv}` : ''}`,
       `PLL 输出: ${formatFreq(c.po, 6)} MHz`,
       `MCO 预分频: ÷${divText(c.k)}`,
-      `MCO 输出: ${formatFreq(c.out, 6)} MHz`
+      `MCO 输出: ${formatFreq(c.out, 6)} MHz`,
+      `CPU 主频潜力: ${c.cpuFreq != null ? formatFreq(c.cpuFreq, 6) + ' MHz' : '—'}${p.cpuMax ? `（上限 ${p.cpuMax} MHz）` : ''}`
     );
   }
   lines.push(`相对误差: ${signed(c.ppm, 2)} ppm`);
@@ -691,7 +704,7 @@ function exportCsv() {
   const p = state.profile;
   const pin = state.pin;
   const header = [
-    'profile', 'pin', 'path', 'preDiv', 'M', 'ref_MHz', 'band', 'N', 'VCO_MHz', 'tapKey', 'tapLabel',
+    'profile', 'pin', 'path', 'preDiv', 'M', 'ref_MHz', 'band', 'N', 'VCO_MHz', 'cpuFreq_MHz', 'tapKey', 'tapLabel',
     'pllDiv', 'postDiv', 'pllOut_MHz', 'mcoDiv', 'out_MHz', 'error_ppm', 'duty_ok', 'duty_note'
   ];
   const lines = [header.join(',')];
@@ -699,7 +712,9 @@ function exportCsv() {
     lines.push([
       p.id, pin.id, c.direct ? 'direct' : 'pll', c.direct ? '' : c.preDiv, c.direct ? '' : c.m,
       c.direct ? '' : c.ref.toFixed(6), c.direct ? '' : c.band, c.direct ? '' : c.n,
-      c.direct ? '' : c.vco.toFixed(6), c.tapKey, c.tapLabel, c.direct ? '' : c.p, c.direct ? '' : c.postDiv,
+      c.direct ? '' : c.vco.toFixed(6),
+      c.direct || c.cpuFreq == null ? '' : c.cpuFreq.toFixed(6),
+      c.tapKey, c.tapLabel, c.direct ? '' : c.p, c.direct ? '' : c.postDiv,
       c.direct ? '' : c.po.toFixed(6), c.k, c.out.toFixed(8), c.ppm.toFixed(3),
       c.dutyOk ? '1' : '0', dutyText(c.k)
     ].map(csvEscape).join(','));

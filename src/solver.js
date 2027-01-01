@@ -54,10 +54,87 @@ function pickBand(pll, ref, vco) {
   return null;
 }
 
+const independentCpuCache = new Map();
+
+/** Highest CPU (SYSCLK) frequency reachable on PLL1 from srcF, independent of MCO PLL2 config. */
+function maxIndependentCpu(profile, srcF) {
+  if (!profile || !profile.pll || !profile.cpuTapKey || !Number.isFinite(srcF) || srcF <= 0) return null;
+  if (!Number.isFinite(profile.cpuMax) || profile.cpuMax <= 0) return null;
+  const key = `${profile.id}|${srcF}`;
+  if (independentCpuCache.has(key)) return independentCpuCache.get(key);
+  const src = (profile.pins || []).flatMap((pn) => pn.pllSources || []).find((s) => s.key === profile.cpuTapKey);
+  let best = null;
+  if (src) {
+    const cap = Math.min(profile.cpuMax, src.outMax || profile.cpuMax);
+    const pll = profile.pll;
+    const preDivs = Array.isArray(pll.preDiv) && pll.preDiv.length ? pll.preDiv : [1];
+    const postDiv = src.postDiv || 1;
+    for (const preDiv of preDivs) {
+      const preOut = srcF / preDiv;
+      for (let m = pll.mMin; m <= pll.mMax; m++) {
+        const ref = preOut / m;
+        if (ref < pll.refMin - 1e-9 || ref > pll.refMax + 1e-9) continue;
+        for (let n = pll.nMin; n <= pll.nMax; n++) {
+          const vco = ref * n;
+          if (!pickBand(pll, ref, vco)) continue;
+          for (const pv of src.div || []) {
+            if (src.parityEven && pv % 2 === 1) continue;
+            const f = vco / pv / postDiv;
+            if (f <= cap + 1e-9 && (best == null || f > best)) best = f;
+          }
+        }
+      }
+    }
+  }
+  independentCpuCache.set(key, best);
+  return best;
+}
+
+/**
+ * Estimate the highest CPU (SYSCLK) frequency that can be reached together with
+ * a candidate MCO configuration, without exceeding the profile's CPU limit.
+ * Returns null when the profile has no reliable CPU limit (e.g. custom).
+ *
+ * - Shared PLL (same tap as CPU, or another tap of PLL1): same VCO, choose a legal CPU divider.
+ * - H5/H7 MCO2 on PLL2P: CPU is on independent PLL1, so return PLL1's max for srcF.
+ */
+export function estimateCpuFreq(profile, pin, cand, srcF) {
+  if (!profile || !cand || cand.direct) return null;
+  if (!Number.isFinite(profile.cpuMax) || profile.cpuMax <= 0) return null;
+  const max = profile.cpuMax;
+  if (profile.cpuFromVco) {
+    return cand.vco <= max + 1e-9 ? cand.vco : null;
+  }
+  const cpuKey = profile.cpuTapKey || cand.tapKey;
+  // H5/H7: candidate on PLL2 => CPU PLL1 is independent of the MCO PLL2 configuration.
+  if (profile.cpuTapKey && profile.cpuTapKey.startsWith('pll1') && !cand.tapKey.startsWith('pll1')) {
+    return maxIndependentCpu(profile, Number(srcF));
+  }
+  if (cpuKey === cand.tapKey) {
+    return cand.po <= max + 1e-9 ? cand.po : null;
+  }
+  // Candidate uses another tap of the same PLL: CPU tap can pick its own legal divider on this VCO.
+  const allSources = (profile.pins || []).flatMap((pn) => pn.pllSources || []);
+  const src = allSources.find((s) => s.key === cpuKey);
+  if (!src) return null;
+  const postDiv = src.postDiv || 1;
+  let best = null;
+  for (const pv of src.div || []) {
+    if (src.parityEven && pv % 2 === 1) continue;
+    const f = cand.vco / pv / postDiv;
+    if (f <= max + 1e-9 && (best == null || f > best)) best = f;
+  }
+  return best;
+}
+
 function compareCandidates(target) {
   const tol = Math.max(1e-12, Math.abs(target) * 1e-12);
   return (a, b) => {
     if (Math.abs(a.err - b.err) > tol) return a.err - b.err;
+    // 同一 MCO 误差下，CPU 主频潜力更高的方案优先（null 视为无潜力，排最后）。
+    const ca = a.cpuFreq == null ? -1 : a.cpuFreq;
+    const cb = b.cpuFreq == null ? -1 : b.cpuFreq;
+    if (Math.abs(ca - cb) > 1e-9) return cb - ca;
     if (a.dutyOk !== b.dutyOk) return a.dutyOk ? -1 : 1;
     if (a.direct !== b.direct) return a.direct ? -1 : 1;
     if (!a.direct && !b.direct) {
@@ -117,6 +194,7 @@ export function solveCandidates(profile, options = {}) {
     cand.err = Math.abs(cand.out - target);
     cand.ppm = (cand.out - target) / target * 1e6;
     cand.dutyOk = isEvenDuty(cand.k);
+    cand.cpuFreq = estimateCpuFreq(profile, pin, cand, srcF);
     generated++;
     if (list.length >= limit && cmp(cand, list[list.length - 1]) >= 0) return;
     let i = list.length;

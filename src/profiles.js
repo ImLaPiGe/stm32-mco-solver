@@ -627,6 +627,38 @@ export const PROFILES = [
   }
 ];
 
+// 各系列最高 CPU 主频（SYSCLK）上限与 CPU 时钟抽头说明：用于在 MCO 误差相同的方案中优先展示 CPU 主频潜力更高的方案。
+// 未列出的自定义档没有可靠上限，保持 null 不参与 CPU 排序。
+const CPU_INFO = {
+  f103: { max: 72, fromVco: true }, // F1 SYSCLK=PLLCLK；MCO 输出为 PLLCLK/2，故 CPU 主频取 VCO
+  f4: { max: 168 }, // 保守取组内 F405/407 等的 168 MHz；F427/437/439 等 180 MHz 料号请按具体数据手册核对
+  f411: { max: 100 },
+  f7: { max: 216 },
+  l4: { max: 80 },
+  l4p: { max: 120 },
+  l5: { max: 110 },
+  g0: { max: 64 },
+  g0b: { max: 64, tapKey: 'pllr' }, // PLLR 独立抽头提供 CPU 时钟
+  g4: { max: 170 },
+  wb: { max: 64 },
+  wl: { max: 48, tapKey: 'pllr' },
+  h5: { max: 250, tapKey: 'pll1p' }, // H5 SYSCLK 取 PLL1P
+  h743: { max: 480, tapKey: 'pll1p' }, // H7 SYSCLK 取 PLL1P
+  h743_960: { max: 480, tapKey: 'pll1p' },
+  h723: { max: 550, tapKey: 'pll1p' },
+  h7rs: { max: 550, tapKey: 'pll1p' },
+  u5: { max: 160 }, // U5 SYSCLK 取 PLL1R，MCO1 同源 PLL1R
+  c0: { max: 48 }
+};
+for (const p of PROFILES) {
+  const c = CPU_INFO[p.id];
+  if (c) {
+    p.cpuMax = c.max;
+    if (c.tapKey) p.cpuTapKey = c.tapKey;
+    if (c.fromVco) p.cpuFromVco = true;
+  }
+}
+
 export function findProfile(id) {
   return PROFILES.find((p) => p.id === id) || PROFILES[0];
 }

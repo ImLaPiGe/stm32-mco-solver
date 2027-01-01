@@ -13,6 +13,7 @@
 - **按引脚建模**：每个 MCO 引脚独立的 MCO 预分频集合、输出上限和可选 PLL 抽头（如 H7 的 MCO1 仅 `PLL1Q`，MCO2 可选 `PLL1P`（偶数）/`PLL2P`）。
 - **约束可视化**：显示当前档位的参考输入范围、PLLM/PLLN、VCO 档位、抽头分频与输出上限；枚举越界组合会被过滤。
 - **时钟树可视化（SVG）**：主时钟链（SYSCLK → HCLK → PCLK）与 MCO 支路（源 → 预分频 → PLLM → ref → PLLN → VCO → 抽头 → PLL 输出 → MCO 分频 → MCO 引脚 → ADS1230/负载）分两行展示，高亮当前选中方案；源直通与无方案状态也有对应布局。
+- **CPU 主频优先排序**：先保证 MCO 相对误差最小；同一误差下，按“与当前方案兼容且不超过芯片上限的最高 CPU 主频潜力”降序排列，再比较占空比、直通与 VCO 等次级条件。最佳方案、候选表、复制配置和 CSV 都会显示 CPU 主频潜力。
 - **结果与导出**：最佳方案、误差 ppm、占空比提示、ADS1230（4.9152 MHz / 10 SPS / ±1 Hz 陷波）校验、可点击的候选表、复制配置文本、CSV 导出。
 - **可测试**：`npm test` 覆盖各系列约束与回归点；`npm run build` 生成可 `file://` 直接打开的单文件 `dist/mco-solver.html`。
 
@@ -102,10 +103,12 @@ docs/
 | 自定义 | 按手册填写 | MCO1/MCO2 | 1–16 MHz | 页面输入覆盖 | M/N/MCO 分频取通用上限 |
 
 > 具体字段（PLLM/PLLN、抽头分频集合、输出上限等）以 `src/profiles.js` 与 `docs/VERIFICATION.md` 为准。
+>
+> CPU 主频排序上限（`cpuMax`）：F1 72、F4 168（保守取组内 168 MHz 料号；F427/437/439 等 180 MHz 料号请按具体 DS 核对）、F411 100、F7 216、L4 80、L4+ 120、L5 110、G0/G0B/WB 64、G4 170、WL 48、H5 250、H743/H743_960 480、H723/H7RS 550、U5 160、C0 48 MHz；自定义档不填上限，不参与 CPU 排序。CPU 与 MCO 共用同一 PLL 时（MCO1 用 PLL1Q、MCO2 用 PLL1P、F1 的 VCO 等），CPU 潜力取同一 VCO 下合法的 CPU 抽头分频最高值；H5/H7 的 MCO2 选 PLL2P 时 PLL1 独立，CPU 潜力按同一输入源下 PLL1 可配置的最高值计算。
 
 ## 建模边界与免责声明
 
-- 仅建模 **MCO 输出路径**：PLL 输入分频 → PLLM → ref → PLLN → VCO → 选中抽头分频 →（可选固定后置分频）→ MCO 预分频 → MCO 引脚。页面上的 SYSCLK / HCLK / PCLK 仅用于展示，不参与 MCO 求解。
+- 仅建模 **MCO 输出路径**：PLL 输入分频 → PLLM → ref → PLLN → VCO → 选中抽头分频 →（可选固定后置分频）→ MCO 预分频 → MCO 引脚。页面上的 SYSCLK / HCLK / PCLK 仅用于展示，不参与 MCO 求解；CPU 主频潜力只作为同一 MCO 误差下的排序键与参考值展示，不会改变 MCO 误差优先原则。
 - 未建模：小数分频 PLL、PLLI2S/PLLSAI/PLL2/PLL3 的完整系统时钟树、MCO GPIO 复用与速度等级、具体封装 AF 映射、VOS 电压档对 PLL 上限的细粒度影响。
 - 结果用于方案筛选与学习；**落地前请按具体型号的 RM/DS 复核**。标注“需复核”的 profile 尤其需要注意子型号差异。
 
