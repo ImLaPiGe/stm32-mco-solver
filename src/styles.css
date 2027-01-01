@@ -370,6 +370,41 @@ svg.tree { display: block; width: 100%; min-width: 980px; height: auto; }
 .tree .cm-line.active { stroke: #157ad3; stroke-width: 1.8; }
 .tree .cm-line.off { stroke: #c2cad2; stroke-dasharray: 3 3; }
 
+/* CubeMX Clock Configuration 风格：白底、细灰线 + 小箭头、蓝色频率块、浅蓝 PLL 面板、带圆点的纵向 mux */
+.tree .cx-bg { fill: #ffffff; }
+.tree .cxg.off { opacity: .58; }
+.tree .cx-box { fill: #ffffff; stroke: #aab2bb; stroke-width: 1.15; transition: fill .12s, stroke .12s; }
+.tree .cx-box.blue { fill: #58b0e8; stroke: #2b89c6; }
+.tree .cx-box.out { fill: #ffffff; stroke: #6aa8dc; stroke-width: 1.35; }
+.tree .cx-box.ctrl { fill: #ffffff; stroke: #aab2bb; stroke-width: 1.15; }
+.tree .cx-box.blue .cx-val, .tree .cxg.active .cx-box.blue .cx-val { fill: #0d3554; }
+.tree .cx-box.out .cx-val, .tree .cxg.active .cx-box.out .cx-val { fill: #1269ab; }
+.tree .cx-box.ctrl .cx-val { fill: #29333d; font-weight: 600; }
+.tree .cxg.off .cx-box { fill: #f1f4f6; stroke: #c5ccd3; }
+.tree .cxg.off .cx-val { fill: #98a2ac; }
+.tree .cx-chev { fill: none; stroke: #6c7782; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
+.tree .cx-cap { fill: #6a7784; font-size: 8.4px; }
+.tree .cx-cap-sub { fill: #8a96a1; font-size: 7.6px; }
+.tree .cx-sub-blue { fill: #2474ae; font-size: 8.2px; font-weight: 600; }
+.tree .cx-val { fill: #24303b; font-size: 11.6px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tree .cx-chev { pointer-events: none; }
+.tree .cx-mini { fill: #65727e; font-size: 8px; }
+.tree .cx-mux-title { fill: #3d4a56; font-size: 8.8px; font-weight: 700; }
+.tree .cx-mux { fill: #f7f9fb; stroke: #8e99a4; stroke-width: 1.25; }
+.tree .cx-mux-label { fill: #6c7883; font-size: 8.6px; }
+.tree .cx-mux-label.active { fill: #1d74b3; font-weight: 700; }
+.tree .cx-mux-label.muted { fill: #8d98a3; }
+.tree .cx-mux-dot { fill: #ffffff; stroke: #8e99a4; stroke-width: 1.2; }
+.tree .cx-mux-dot.active { fill: #3aa6e6; stroke: #1a78b4; }
+.tree .cx-wire { fill: none; stroke: #8c97a2; stroke-width: 1.25; }
+.tree .cx-wire.active { stroke: #48a7df; stroke-width: 1.55; }
+.tree .cx-arrow { fill: #8c97a2; }
+.tree .cx-arrow.active { fill: #2f96d6; }
+.tree .cx-pll { fill: #d9ecfa; stroke: #c4def3; stroke-width: 1; }
+.tree .cxg.off .cx-pll { fill: #f0f4f7; stroke: #d8dfe5; stroke-dasharray: 3 3; }
+.tree .cx-pll-label { fill: #44586a; font-size: 9.5px; font-weight: 700; }
+.tree .cxg.off .cx-pll-label { fill: #8d99a4; }
+
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
 table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 th, td { padding: 8px 9px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line-soft); }

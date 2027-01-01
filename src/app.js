@@ -1150,33 +1150,6 @@ function cpuChainSub(cand, p) {
   return 'CPU 与 MCO 共用同一 VCO';
 }
 
-function cmBox(x, y, w, h, title, value, sub, cls, active, off) {
-  const gCls = ['cmg', active ? 'active' : '', off ? 'off' : ''].filter(Boolean).join(' ');
-  const rCls = ['cm-box', cls || ''].filter(Boolean).join(' ');
-  const compact = h < 46;
-  return `<g class="${gCls}">` +
-    `<rect class="${rCls}" x="${x}" y="${y}" width="${w}" height="${h}" rx="2"/>` +
-    `<text class="cm-title" x="${x + 7}" y="${y + (compact ? 13 : 15)}">${esc(title)}</text>` +
-    `<text class="cm-value" x="${x + 7}" y="${y + (compact ? 27 : 32)}">${esc(value)}</text>` +
-    (sub && h >= 48 ? `<text class="cm-sub" x="${x + 7}" y="${y + h - 6}">${esc(sub)}</text>` : '') +
-    `</g>`;
-}
-
-function cmMux(x, y, w, h, title, value, sub, active, off) {
-  const gCls = ['cmg', active ? 'active' : '', off ? 'off' : ''].filter(Boolean).join(' ');
-  return `<g class="${gCls}">` +
-    `<polygon class="cm-mux" points="${x},${y + 8} ${x + w},${y} ${x + w},${y + h} ${x},${y + h - 8}"/>` +
-    `<text class="cm-title" x="${x + 12}" y="${y + 22}">${esc(title)}</text>` +
-    `<text class="cm-value" x="${x + 12}" y="${y + 40}">${esc(value)}</text>` +
-    `<text class="cm-sub" x="${x + 12}" y="${y + h - 8}">${esc(sub)}</text>` +
-    `</g>`;
-}
-
-function cmLine(d, active, off) {
-  const cls = ['cm-line', active ? 'active' : '', off ? 'off' : ''].filter(Boolean).join(' ');
-  return `<path class="${cls}" d="${d}"/>`;
-}
-
 function cmTapDivName(key) {
   const k = String(key || '').toLowerCase();
   if (k === 'pll1q') return 'DIVQ1';
@@ -1184,8 +1157,58 @@ function cmTapDivName(key) {
   if (k === 'pll1r') return 'DIVR1';
   if (k === 'pll2p') return 'DIVP2';
   if (k.startsWith('pll') && k.length === 4) return 'DIV' + k.slice(3).toUpperCase();
-  if (k === 'pllr' || k === 'pllp' || k === 'pllq') return 'DIV' + k.slice(3).toUpperCase();
   return 'DIV';
+}
+
+function cxText(x, y, text, cls, anchor) {
+  return `<text class="${cls}" x="${x}" y="${y}"${anchor ? ` text-anchor="${anchor}"` : ''}>${esc(text)}</text>`;
+}
+
+function cxBox(x, y, w, h, value, opts = {}) {
+  const gCls = ['cxg', opts.active ? 'active' : '', opts.off ? 'off' : ''].filter(Boolean).join(' ');
+  const rCls = ['cx-box', opts.kind || 'out'].filter(Boolean).join(' ');
+  const midY = y + h / 2 + 4;
+  let s = `<g class="${gCls}">`;
+  if (opts.above) s += cxText(x + w / 2, y - 5, opts.above, 'cx-cap', 'middle');
+  s += `<rect class="${rCls}" x="${x}" y="${y}" width="${w}" height="${h}" rx="2"/>`;
+  s += cxText(x + w / 2, midY, value, 'cx-val', 'middle');
+  if (opts.chev) {
+    s += `<path class="cx-chev" d="M ${x + w - 14} ${y + h / 2 - 2} l 3 4 l 3 -4"/>`;
+  }
+  if (opts.below) s += cxText(x + w / 2, y + h + 11, opts.below, 'cx-cap-sub', 'middle');
+  return s + '</g>';
+}
+
+function cxMux(x, y, w, h, title, labels, activeIdx, off) {
+  const n = labels.length;
+  const cy0 = y + 24;
+  const cy1 = y + h - 24;
+  const circles = [];
+  for (let i = 0; i < n; i++) {
+    const cy = n === 1 ? y + h / 2 : cy0 + (cy1 - cy0) * (i / (n - 1));
+    const cls = ['cx-mux-row', i === activeIdx ? 'active' : '', i !== activeIdx ? 'muted' : ''].filter(Boolean).join(' ');
+    circles.push(cxText(x - 7, cy + 3.5, labels[i], 'cx-mux-label ' + cls, 'end'));
+    circles.push(`<circle class="cx-mux-dot ${i === activeIdx ? 'active' : ''}" cx="${x + w - 12}" cy="${cy}" r="4.2"/>`);
+  }
+  return `<g class="cxg ${off ? 'off' : ''}">` +
+    cxText(x + w / 2, y - 8, title, 'cx-mux-title', 'middle') +
+    `<polygon class="cx-mux" points="${x},${y} ${x},${y + h} ${x + w},${y + h - 18} ${x + w},${y + 18}"/>` +
+    circles.join('') + '</g>';
+}
+
+function cxWire(pts, active) {
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'} ${p[0]} ${p[1]}`).join(' ');
+  return `<path class="cx-wire ${active ? 'active' : ''}" d="${d}"/>`;
+}
+
+function cxArrow(x, y, dir, active) {
+  const s = 6, w = 4;
+  let pts;
+  if (dir === 'r') pts = `${x},${y} ${x - s},${y - w} ${x - s},${y + w}`;
+  else if (dir === 'l') pts = `${x},${y} ${x + s},${y - w} ${x + s},${y + w}`;
+  else if (dir === 'd') pts = `${x},${y} ${x - w},${y - s} ${x + w},${y - s}`;
+  else pts = `${x},${y} ${x - w},${y + s} ${x + w},${y + s}`;
+  return `<polygon class="cx-arrow ${active ? 'active' : ''}" points="${pts}"/>`;
 }
 
 function renderChain(cand, p, pin, inp) {
@@ -1201,156 +1224,216 @@ function renderChain(cand, p, pin, inp) {
   const apb = inp.apb >= 1 ? inp.apb : 1;
   const srcF = inp.srcF > 0 ? inp.srcF : state.srcF;
   const cpuVal = cpuChainValue(cand, p, inp);
+  const cpuNum = cpuVal.replace(/\s*MHz/i, '');
+  const sysBase = cand && Number.isFinite(parseFloat(cpuVal)) && parseFloat(cpuVal) > 0 ? parseFloat(cpuVal) : sys;
   const hasPll2 = (p.pins || []).some((pn) => (pn.pllSources || []).some((s) => s.key === 'pll2p'));
-  const mcoY = hasPll2 ? 438 : 348;
-  const H = hasPll2 ? 596 : 508;
-  svg.setAttribute('viewBox', `0 0 1240 ${H}`);
+  const mcoY = hasPll2 ? 414 : 336;
+  const H = hasPll2 ? 542 : 454;
+  const W = 1240;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   const parts = [];
-  parts.push(`<rect x="0" y="0" width="1240" height="${H}" fill="#fbfdff"/>`);
-  parts.push('<text class="cm-section" x="20" y="24">① 时钟树主链路（CubeMX 风格：输入源 → PLL 源选择 → PLL → 系统时钟选择 → CPU / 总线）</text>');
+  parts.push(`<rect class="cx-bg" x="0" y="0" width="${W}" height="${H}"/>`);
 
-  const activeMco = !!(cand && !cand.direct);
+  const activePll = !!(cand && !cand.direct);
   const isPll2 = !!(cand && cand.tapKey === 'pll2p');
   const cpuIndependent = !!(cand && !cand.direct && p.cpuTapKey && cand.tapKey &&
     p.cpuTapKey.startsWith('pll1') && !cand.tapKey.startsWith('pll1'));
   const cpuTapLabel = (p.cpuTapKey || cand?.tapKey || 'pll1p').toUpperCase();
+  const offAll = !cand || !!cand.direct;
 
-  // 左侧输入时钟源
-  parts.push(cmBox(20, 66, 122, 58, '输入时钟源', srcF > 0 ? `${formatFreq(srcF, 4)} MHz` : '—', 'HSE / HSI / CSI', 'freq', srcF > 0, false));
-  parts.push(cmBox(20, 146, 122, 40, 'LSE', '32.768 kHz', '', '', false, true));
-  if (srcF > 0) parts.push(cmLine('M 142 95 H 186', true, false));
+  /* ---------- 左侧时钟源 ---------- */
+  parts.push(cxText(24, 54, '输入时钟源', 'cx-cap', 'start'));
+  parts.push(cxBox(24, 60, 86, 34, srcF > 0 ? formatFreq(srcF, 4) : '—', { kind: 'blue', active: srcF > 0 }));
+  parts.push(cxText(24, 108, srcF > 0 ? `${formatFreq(srcF, 4)} MHz` : '—', 'cx-sub-blue', 'start'));
+  parts.push(cxText(24, 140, 'LSE', 'cx-cap', 'start'));
+  parts.push(cxBox(24, 146, 86, 24, '32.768 kHz', { kind: 'ctrl', off: true }));
+  if (srcF > 0) {
+    parts.push(cxWire([[110, 77], [154, 77], [154, 86], [196, 86]], true));
+    parts.push(cxArrow(196, 86, 'r', true));
+  }
 
-  // PLL 源选择 mux
-  parts.push(cmMux(186, 66, 108, 64, 'PLL 源选择', '输入源', activeMco ? '✓ 送入 PLL' : '不经过 PLL', activeMco, !cand));
-  if (cand && !cand.direct) parts.push(cmLine('M 294 98 H 320', true, false));
-  else if (cand && cand.direct) parts.push(cmLine('M 294 98 H 320', false, true));
+  /* ---------- PLL Source Mux ---------- */
+  parts.push(cxMux(196, 62, 40, 106, 'PLL Source Mux', ['输入源', 'HSI', 'HSE'], 0, !cand));
+  parts.push(cxWire([[236, 115], [278, 115]], activePll));
+  parts.push(cxArrow(278, 115, 'r', activePll));
 
-  // DIVM 前分频
-  const preDiv = cand && !cand.direct ? cand.preDiv : 1;
-  parts.push(cmBox(320, 76, 58, 44, 'DIVM', `÷${divText(preDiv)}`, '', '', activeMco, !cand || !!cand.direct));
-  if (cand && !cand.direct) parts.push(cmLine('M 378 98 H 404', true || isPll2, false));
-  else parts.push(cmLine('M 378 98 H 404', false, true));
+  /* ---------- DIVM1 ---------- */
+  const preMul = cand && !cand.direct ? cand.preDiv * cand.m : 0;
+  parts.push(cxBox(278, 100, 76, 30, preMul ? `/ ${divText(preMul)}` : '/ 1', {
+    kind: 'ctrl', above: 'DIVM1', chev: true, off: offAll,
+    below: cand && !cand.direct && cand.preDiv > 1 ? `preDiv ${cand.preDiv} × M ${cand.m}` : ''
+  }));
 
-  // PLL1 分组
-  const pll1Active = !!(cand && !cand.direct);
-  const pll1Off = !cand || !!cand.direct;
-  const p1 = [];
-  p1.push(`<rect class="cm-group" x="404" y="52" width="364" height="150" rx="3"/>`);
-  p1.push(`<text class="cm-title" x="416" y="70">${cpuIndependent ? 'PLL1 · CPU 独立配置' : 'PLL1'}</text>`);
-  if (cand && !cand.direct && !cpuIndependent) {
-    p1.push(cmBox(418, 84, 52, 46, 'PLLM', `÷${divText(cand.m)}`, '', '', true, false));
-    p1.push(cmBox(484, 84, 62, 46, 'PLLN', `×${cand.n}`, '', '', true, false));
-    p1.push(cmBox(560, 84, 92, 46, 'VCO', `${formatFreq(cand.vco, 3)} MHz`, '', 'vco', true, false));
-    p1.push(cmLine('M 470 107 H 484', true, false));
-    p1.push(cmLine('M 546 107 H 560', true, false));
-    p1.push(cmLine('M 652 107 H 682', true, false));
-    const tapName = cmTapDivName(cand.tapKey);
-    p1.push(cmBox(682, 80, 76, 46, tapName, `÷${divText(cand.p)}`, '', 'freq', true, false));
-    if (cand.cpuFreq != null || cand.cpuTargetFreq != null) {
+  /* ---------- PLL1 模块 ---------- */
+  const p1x = 380, p1y = 58, p1w = 330, p1h = 148;
+  parts.push(cxWire([[354, 115], [372, 115]], activePll));
+  const rows1 = [];
+  if (cand && !cand.direct) {
+    const mcoTapName = cmTapDivName(cand.tapKey);
+    if (cpuIndependent) {
+      rows1.push({ div: '自动', tap: 'DIVP1', freq: cpuVal, kind: 'cpu' });
+    } else if (p.cpuFromVco) {
+      rows1.push({ div: 'VCO', tap: 'PLL 输出', freq: cpuVal, kind: 'cpu' });
+      rows1.push({ div: divText(cand.postDiv || 1), tap: '→ MCO', freq: `${formatFreq(cand.po, 4)} MHz`, kind: 'mco' });
+    } else {
       const cpuTapSame = !p.cpuTapKey || cand.tapKey === p.cpuTapKey;
-      const cpuDiv = cand.vco && cpuVal !== '—' ? cand.vco / parseFloat(cpuVal) : 0;
-      const cpuDivText = Number.isFinite(cpuDiv) && Math.abs(cpuDiv - Math.round(cpuDiv)) < 0.02 ? `÷${Math.round(cpuDiv)}` : '→';
-      if (cpuTapSame) {
-        p1.push(cmBox(682, 134, 76, 48, p.cpuFromVco ? 'VCO → CPU' : '→ CPU', cpuVal, '', 'freq', true, false));
-        p1.push(cmLine('M 758 103 H 782 V 110 H 800', true, false));
+      if (!cpuTapSame && cpuVal !== '—') {
+        const calc = cand.vco / parseFloat(cpuVal);
+        const d = Number.isFinite(calc) && Math.abs(calc - Math.round(calc)) < 0.02 ? String(Math.round(calc)) : '自动';
+        rows1.push({ div: d, tap: cmTapDivName(p.cpuTapKey), freq: cpuVal, kind: 'cpu' });
+        rows1.push({ div: divText(cand.p), tap: mcoTapName, freq: `${formatFreq(cand.po, 4)} MHz`, kind: 'mco' });
       } else {
-        p1.push(cmBox(682, 134, 76, 48, cmTapDivName(p.cpuTapKey), cpuDivText, cpuVal, 'freq', true, false));
-        p1.push(cmLine('M 758 156 H 782 V 110 H 800', true, false));
+        rows1.push({ div: divText(cand.p), tap: mcoTapName, freq: `${formatFreq(cand.po, 4)} MHz`, kind: 'both' });
       }
     }
-  } else if (cand && !cand.direct && cpuIndependent) {
-    p1.push(cmBox(418, 86, 154, 50, 'PLL1 配置', '独立于 PLL2', '按输入源自动求可达 CPU', '', true, false));
-    p1.push(cmBox(682, 86, 76, 50, 'DIVP1', cpuVal, 'CPU 时钟', 'freq', true, false));
-    p1.push(cmLine('M 572 111 H 682', true, false));
-    p1.push(cmLine('M 758 111 H 800', true, false));
+  } else if (cand && cand.direct) {
+    rows1.push({ div: '—', tap: 'DIVP1', freq: '—', off: true });
   } else {
-    p1.push(cmBox(418, 86, 96, 46, 'PLLM', '—', '', '', false, true));
-    p1.push(cmBox(532, 86, 92, 46, 'PLLN', '—', '', '', false, true));
-    p1.push(cmBox(642, 86, 110, 46, 'PLL 抽头', '—', '', '', false, true));
+    rows1.push({ div: '—', tap: 'DIVP1', freq: '—', off: true });
   }
-  parts.push(`<g class="cmg ${pll1Active ? 'active' : ''} ${pll1Off ? 'off' : ''}">${p1.join('')}</g>`);
-
-  // PLL2 分组（H5 / H7 等支持 PLL2P 的型号）
-  if (hasPll2) {
-    const pll2Active = !!isPll2;
-    const pll2Off = !pll2Active;
-    const p2 = [];
-    p2.push(`<rect class="cm-group" x="404" y="218" width="364" height="134" rx="3"/>`);
-    p2.push(`<text class="cm-title" x="416" y="236">PLL2${pll2Active ? '' : '（未使用）'}</text>`);
-    if (pll2Active) {
-      p2.push(cmBox(418, 250, 52, 46, 'PLLM', `÷${divText(cand.m)}`, '', '', true, false));
-      p2.push(cmBox(484, 250, 62, 46, 'PLLN', `×${cand.n}`, '', '', true, false));
-      p2.push(cmBox(560, 250, 92, 46, 'VCO', `${formatFreq(cand.vco, 3)} MHz`, '', 'vco', true, false));
-      p2.push(cmLine('M 470 273 H 484', true, false));
-      p2.push(cmLine('M 546 273 H 560', true, false));
-      p2.push(cmLine('M 652 273 H 682', true, false));
-      p2.push(cmBox(682, 250, 76, 46, 'DIVP2', `÷${divText(cand.p)}`, '', 'freq', true, false));
-    } else {
-      p2.push(cmBox(418, 250, 96, 46, 'PLLM', '—', '', '', false, true));
-      p2.push(cmBox(532, 250, 92, 46, 'PLLN', '—', '', '', false, true));
-      p2.push(cmBox(642, 250, 110, 46, 'PLL 抽头', '—', '', '', false, true));
+  const rowYs1 = rows1.length > 1 ? [94, 136] : [110];
+  let sysOutX = null, sysOutY = null, mcoOutX = null, mcoOutY = null;
+  let p1 = `<g class="cxg ${!offAll ? 'active' : ''} ${offAll ? 'off' : ''}">`;
+  p1 += `<rect class="cx-pll" x="${p1x}" y="${p1y}" width="${p1w}" height="${p1h}" rx="2"/>`;
+  p1 += cxText(p1x + 10, p1y + p1h - 9, 'PLL1', 'cx-pll-label', 'start');
+  if (cand && !cand.direct) p1 += cxText(p1x + 12, p1y + p1h - 23, `VCO ${formatFreq(cand.vco, 3)} MHz`, 'cx-mini', 'start');
+  rows1.forEach((r, i) => {
+    const ry = rowYs1[i];
+    if (i === 0) {
+      const inRy = ry;
+      p1 += cxWire([[372, 115], [372, inRy], [392, inRy]], !r.off);
+      p1 += cxArrow(392, inRy, 'r', !r.off);
+      p1 += cxBox(392, ry - 15, 76, 30, r.off ? '—' : `× ${cand.n}`, { kind: 'ctrl', chev: true, off: !!r.off });
+      p1 += cxText(430, ry + 27, 'DIVN1', 'cx-mini', 'middle');
+      p1 += cxWire([[468, ry], [486, ry]], !r.off);
+      p1 += cxArrow(486, ry, 'r', !r.off);
     }
-    parts.push(`<g class="cmg ${pll2Active ? 'active' : ''} ${pll2Off ? 'off' : ''}">${p2.join('')}</g>`);
-    // 输入源分叉到 PLL2
-    if (pll2Active) parts.push(cmLine('M 392 98 V 273 H 404', true, false));
-    else parts.push(cmLine('M 392 98 V 273 H 404', false, true));
+    p1 += cxBox(486, ry - 14, 64, 28, r.off ? '—' : `/ ${r.div}`, { kind: 'ctrl', chev: true, off: !!r.off });
+    p1 += cxText(518, ry + 28, r.tap, 'cx-mini', 'middle');
+    p1 += cxWire([[550, ry], [560, ry]], !r.off);
+    p1 += cxArrow(560, ry, 'r', !r.off);
+    p1 += cxBox(560, ry - 16, 94, 32, r.freq, { kind: 'out', active: !r.off });
+    if (r.kind === 'cpu' || r.kind === 'both') { sysOutX = 654; sysOutY = ry; }
+    if (r.kind === 'mco' || r.kind === 'both') { mcoOutX = 654; mcoOutY = ry; }
+  });
+  p1 += '</g>';
+  parts.push(p1);
+
+  /* ---------- PLL2 模块（H5 / H7 等） ---------- */
+  if (hasPll2) {
+    const p2x = 380, p2y = 234, p2w = 330, p2h = 128;
+    const p2inY = 278;
+    const pll2On = !!isPll2;
+    parts.push(cxWire([[260, 115], [260, p2inY], [278, p2inY]], pll2On));
+    parts.push(cxArrow(278, p2inY, 'r', pll2On));
+    parts.push(cxBox(278, p2inY - 15, 76, 30, pll2On ? `/ ${divText(cand.preDiv * cand.m)}` : '—', {
+      kind: 'ctrl', above: 'DIVM2', chev: true, off: !pll2On
+    }));
+    parts.push(cxWire([[354, p2inY], [372, p2inY], [372, p2inY], [392, p2inY]], pll2On));
+    parts.push(cxArrow(392, p2inY, 'r', pll2On));
+    let p2 = `<g class="cxg ${pll2On ? 'active' : ''} ${pll2On ? '' : 'off'}">`;
+    p2 += `<rect class="cx-pll" x="${p2x}" y="${p2y}" width="${p2w}" height="${p2h}" rx="2"/>`;
+    p2 += cxText(p2x + 10, p2y + p2h - 9, 'PLL2', 'cx-pll-label', 'start');
+    if (pll2On) {
+      p2 += cxBox(392, p2inY - 15, 76, 30, `× ${cand.n}`, { kind: 'ctrl', chev: true });
+      p2 += cxText(430, p2inY + 27, 'DIVN2', 'cx-mini', 'middle');
+      p2 += cxWire([[468, p2inY], [486, p2inY]], true);
+      p2 += cxArrow(486, p2inY, 'r', true);
+      p2 += cxBox(486, p2inY - 14, 64, 28, `/ ${divText(cand.p)}`, { kind: 'ctrl', chev: true });
+      p2 += cxText(518, p2inY + 28, 'DIVP2', 'cx-mini', 'middle');
+      p2 += cxWire([[550, p2inY], [560, p2inY]], true);
+      p2 += cxArrow(560, p2inY, 'r', true);
+      p2 += cxBox(560, p2inY - 16, 94, 32, `${formatFreq(cand.po, 4)} MHz`, { kind: 'out', active: true });
+      p2 += cxText(p2x + 12, p2y + p2h - 23, `VCO ${formatFreq(cand.vco, 3)} MHz`, 'cx-mini', 'start');
+      mcoOutX = 654; mcoOutY = p2inY;
+    } else {
+      p2 += cxBox(392, p2inY - 15, 76, 30, '—', { kind: 'ctrl', chev: true, off: true });
+      p2 += cxText(430, p2inY + 27, 'DIVN2', 'cx-mini', 'middle');
+      p2 += cxBox(486, p2inY - 14, 64, 28, '—', { kind: 'ctrl', chev: true, off: true });
+      p2 += cxText(518, p2inY + 28, 'DIVP2', 'cx-mini', 'middle');
+      p2 += cxBox(560, p2inY - 16, 94, 32, '—', { kind: 'out', off: true });
+    }
+    p2 += '</g>';
+    parts.push(p2);
   }
 
-  // 系统时钟选择 mux
-  const sysMuxActive = !!(cand && !cand.direct);
-  const sysSrc = cand?.direct ? '输入源直通' : cpuTapLabel;
-  parts.push(cmMux(800, 72, 104, 76, '系统时钟选择', sysSrc, cand?.direct ? '直通展示' : 'CPU 时钟源', sysMuxActive, !cand));
-  if (cand && cand.direct && srcF > 0) parts.push(cmLine('M 142 95 H 166 V 110 H 800', false, true));
-
-  // SYSCLK → HPRE → CPU / HCLK / PPRE / PCLK
-  parts.push(cmBox(926, 84, 84, 52, 'SYSCLK', cpuVal, '', 'freq', true, false));
-  parts.push(cmLine('M 904 110 H 926', true, false));
-  parts.push(cmBox(1030, 88, 58, 44, 'HPRE', `÷${formatFreq(ahb, 3)}`, '', '', true, false));
-  parts.push(cmLine('M 1010 110 H 1030', true, false));
-  parts.push(cmBox(1120, 54, 114, 38, 'CPU 时钟', cpuVal, '', 'freq', true, false));
-  parts.push(cmBox(1120, 102, 114, 38, 'HCLK', sys > 0 ? `${formatFreq(sys / ahb, 3)} MHz` : '—', '', 'freq', true, false));
-  parts.push(cmBox(1120, 150, 114, 38, 'PPRE 分频', `÷${formatFreq(apb, 3)}`, '', '', true, false));
-  parts.push(cmBox(1120, 198, 114, 38, 'PCLK', sys > 0 ? `${formatFreq(sys / ahb / apb, 3)} MHz` : '—', '', 'freq', true, false));
-  parts.push(cmLine('M 968 84 V 73 H 1120', true, false));
-  parts.push(cmLine('M 1088 110 H 1104 V 121 H 1120', true, false));
-  parts.push(cmLine('M 1177 140 V 150', true, false));
-  parts.push(cmLine('M 1177 188 V 198', true, false));
-
-  // ② MCO 输出路径
-  parts.push(`<text class="cm-section" x="20" y="${hasPll2 ? 404 : 286}">② MCO 输出路径（蓝色高亮 = 当前选中方案：PLL 抽头 → MCO 时钟源选择 → MCO 分频 → 引脚 / 负载）</text>`);
-  if (!hasPll2) parts.push(`<line class="cm-line off" x1="20" y1="298" x2="1234" y2="298"/>`);
-
-  const cy = mcoY + 41;
-  if (!cand) {
-    parts.push(cmMux(796, mcoY, 144, 86, 'MCO 时钟源选择', pin.id, '等待求解', false, true));
-    parts.push(cmBox(974, mcoY + 12, 100, 58, 'MCO 分频', '—', '', '', false, true));
-    parts.push(cmBox(1104, mcoY + 12, 130, 58, `${pin.id} 输出`, '—', `≤ ${pin.maxOut} MHz`, '', false, true));
-    parts.push(cmLine(`M 940 ${cy} H 974`, false, true));
-    parts.push(cmLine(`M 1074 ${cy} H 1104`, false, true));
-  } else if (cand.direct) {
-    parts.push(cmMux(796, mcoY, 144, 86, 'MCO 时钟源选择', pin.id, '✓ 输入源直通', true, false));
-    if (srcF > 0) parts.push(cmLine(`M 142 95 H 166 V ${cy} H 796`, true, false));
-    parts.push(cmBox(974, mcoY + 12, 100, 58, 'MCO 分频', `÷${divText(cand.k)}`, isEvenDuty(cand.k) ? '50% 占空比' : '非 50% 占空比', '', true, false));
-    parts.push(cmBox(1104, mcoY + 12, 130, 58, `${pin.id} 输出`, `${formatFreq(cand.out, 6)} MHz`, `≤ ${pin.maxOut} MHz`, 'pin', true, false));
-    parts.push(cmLine(`M 940 ${cy} H 974`, true, false));
-    parts.push(cmLine(`M 1074 ${cy} H 1104`, true, false));
-    const load = treeLoadBox(cand);
-    parts.push(cmBox(1104, mcoY + 86, 130, 50, load.label, load.value, load.sub, load.cls || '', true, false));
-    parts.push(cmLine(`M 1169 ${mcoY + 70} V ${mcoY + 86}`, true, false));
-  } else {
-    const tapShort = cand.tapLabel.split('（')[0].trim();
-    const tapOutY = isPll2 ? 250 : 80;
-    parts.push(cmMux(796, mcoY, 144, 86, 'MCO 时钟源选择', pin.id, `✓ ${tapShort}`, true, false));
-    parts.push(cmBox(974, mcoY + 12, 100, 58, 'MCO 分频', `÷${divText(cand.k)}`, isEvenDuty(cand.k) ? '50% 占空比' : '非 50% 占空比', '', true, false));
-    parts.push(cmBox(1104, mcoY + 12, 130, 58, `${pin.id} 输出`, `${formatFreq(cand.out, 6)} MHz`, `≤ ${pin.maxOut} MHz`, 'pin', true, false));
-    // 从选中 PLL 的抽头输出连到 MCO mux
-    parts.push(cmLine(`M 758 ${tapOutY + 23} H 778 V ${cy} H 796`, true, false));
-    parts.push(cmLine(`M 940 ${cy} H 974`, true, false));
-    parts.push(cmLine(`M 1074 ${cy} H 1104`, true, false));
-    const load = treeLoadBox(cand);
-    parts.push(cmBox(1104, mcoY + 86, 130, 50, load.label, load.value, load.sub, load.cls || '', true, false));
-    parts.push(cmLine(`M 1169 ${mcoY + 70} V ${mcoY + 86}`, true, false));
+  /* ---------- System Clock Mux ---------- */
+  const sysMuxX = 748, sysMuxY = 64, sysMuxW = 40, sysMuxH = 110;
+  const sysActive = !!(cand && !cand.direct);
+  const sysSrcLabel = cand?.direct ? '输入源' : cpuTapLabel;
+  parts.push(cxMux(sysMuxX, sysMuxY, sysMuxW, sysMuxH, 'System Clock Mux', [sysSrcLabel, 'HSI', 'HSE'], 0, !cand));
+  if (sysOutX != null) {
+    const cy0 = sysMuxY + 24;
+    parts.push(cxWire([[sysOutX, sysOutY], [712, sysOutY], [712, cy0], [sysMuxX, cy0]], true));
+    parts.push(cxArrow(sysMuxX, cy0, 'r', true));
   }
+
+  /* ---------- SYSCLK → HPRE → CPU / HCLK / PPRE / PCLK ---------- */
+  const sysBoxX = 834, sysBoxY = 104;
+  parts.push(cxWire([[788, 119], [sysBoxX, 119]], !!cand));
+  parts.push(cxArrow(sysBoxX, 119, 'r', !!cand));
+  parts.push(cxBox(sysBoxX, sysBoxY, 68, 32, cpuNum, { kind: 'blue', above: 'SYSCLK (MHz)', active: !!cand }));
+  parts.push(cxText(sysBoxX, sysBoxY + 47, cpuVal, 'cx-sub-blue', 'start'));
+  parts.push(cxWire([[902, 119], [934, 119]], !!cand));
+  parts.push(cxArrow(934, 119, 'r', !!cand));
+  parts.push(cxBox(934, 105, 66, 28, `/ ${formatFreq(ahb, 3)}`, { kind: 'ctrl', above: 'HPRE 分频', chev: true }));
+
+  const colX = 1112, colW = 112;
+  const cpuBoxY = 64, hclkY = 124, ppreY = 182, pclkY = 236;
+  parts.push(cxWire([[870, sysBoxY], [870, cpuBoxY + 16], [colX, cpuBoxY + 16]], !!cand));
+  parts.push(cxArrow(colX, cpuBoxY + 16, 'r', !!cand));
+  parts.push(cxBox(colX, cpuBoxY, colW, 32, cpuNum, { kind: 'blue', above: 'CPU 时钟 (MHz)', active: !!cand }));
+  parts.push(cxWire([[1000, 119], [1054, 119], [1054, hclkY + 16], [colX, hclkY + 16]], !!cand));
+  parts.push(cxArrow(colX, hclkY + 16, 'r', !!cand));
+  parts.push(cxBox(colX, hclkY, colW, 32, sysBase > 0 ? formatFreq(sysBase / ahb, 3) : '—', { kind: 'out', above: 'HCLK (MHz)', active: !!cand }));
+  parts.push(cxWire([[colX + colW / 2, hclkY + 32], [colX + colW / 2, ppreY]], !!cand));
+  parts.push(cxArrow(colX + colW / 2, ppreY, 'd', !!cand));
+  parts.push(cxBox(colX, ppreY, colW, 28, `/ ${formatFreq(apb, 3)}`, { kind: 'ctrl', above: 'PPRE 分频', chev: true }));
+  parts.push(cxWire([[colX + colW / 2, ppreY + 28], [colX + colW / 2, pclkY]], !!cand));
+  parts.push(cxArrow(colX + colW / 2, pclkY, 'd', !!cand));
+  parts.push(cxBox(colX, pclkY, colW, 32, sysBase > 0 ? formatFreq(sysBase / ahb / apb, 3) : '—', { kind: 'out', above: 'PCLK (MHz)', active: !!cand }));
+
+  /* ---------- MCO 输出支路 ---------- */
+  const mcoX = 772, mcoW = 40, mcoH = 110;
+  const mcoTapShort = cand && !cand.direct ? cand.tapLabel.split('（')[0].trim() : '';
+  let mcoLabels = ['PLL 抽头', '输入源', 'SYSCLK'];
+  let mcoActiveIdx = -1;
+  if (cand && cand.direct) { mcoLabels = ['PLL 抽头', '输入源', 'SYSCLK']; mcoActiveIdx = 1; }
+  else if (cand) { mcoLabels = [mcoTapShort, '输入源', 'SYSCLK']; mcoActiveIdx = 0; }
+  parts.push(cxMux(mcoX, mcoY, mcoW, mcoH, 'MCO Clock Mux', mcoLabels, mcoActiveIdx, !cand));
+  parts.push(cxText(20, mcoY + mcoH - 36, 'MCO 输出路径', 'cx-cap', 'start'));
+  parts.push(cxText(20, mcoY + mcoH - 22, '高亮 = 当前方案', 'cx-mini', 'start'));
+
+  const muxOutY = mcoY + 55;
+  if (cand && cand.direct) {
+    if (srcF > 0) {
+      const cy = mcoY + (24 + 86) / 2;
+      parts.push(cxWire([[110, 77], [154, 77], [154, cy], [mcoX, cy]], true));
+      parts.push(cxArrow(mcoX, cy, 'r', true));
+    }
+  } else if (cand && mcoOutX != null) {
+    const cy = mcoY + 24;
+    parts.push(cxWire([[mcoOutX, mcoOutY], [682, mcoOutY], [682, cy], [mcoX, cy]], true));
+    parts.push(cxArrow(mcoX, cy, 'r', true));
+  }
+
+  const muxR = mcoX + mcoW; // 812
+  parts.push(cxWire([[muxR, muxOutY], [854, muxOutY]], !!cand));
+  parts.push(cxArrow(854, muxOutY, 'r', !!cand));
+  parts.push(cxBox(854, mcoY + 40, 78, 30, cand ? `/ ${divText(cand.k)}` : '—', {
+    kind: 'ctrl', above: 'MCO Divider', chev: true, off: !cand
+  }));
+  parts.push(cxWire([[932, muxOutY], [964, muxOutY]], !!cand));
+  parts.push(cxArrow(964, muxOutY, 'r', !!cand));
+  parts.push(cxBox(964, mcoY + 38, 118, 34, cand ? `${formatFreq(cand.out, 6)} MHz` : '—', {
+    kind: 'blue', above: `${pin.id} (MHz)`, below: `≤ ${pin.maxOut} MHz`, active: !!cand
+  }));
+  const load = treeLoadBox(cand);
+  parts.push(cxWire([[1082, muxOutY], [1106, muxOutY]], !!cand));
+  parts.push(cxArrow(1106, muxOutY, 'r', !!cand));
+  parts.push(cxBox(1106, mcoY + 38, 118, 34, load.value, {
+    kind: 'out', above: load.label, below: load.sub, active: !!cand, off: !cand
+  }));
 
   svg.innerHTML = parts.join('');
 
