@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>STM32 MCO 时钟助手</title>
-  <meta name="description" content="Open-source STM32 MCO clock helper: choose a chip and target frequency, get a human-friendly recommended clock plan with clear accuracy/CPU trade-offs.">
+  <meta name="description" content="Open-source STM32 MCO clock helper: a guided, one-choice-at-a-time wizard that recommends a human-friendly clock plan with clear accuracy/CPU trade-offs.">
   <style>
 :root {
   color-scheme: light;
@@ -60,6 +60,54 @@ h1 { margin: 12px 0 8px; font-size: clamp(24px, 3.5vw, 34px); line-height: 1.2; 
   padding: 20px 20px 18px;
   margin-top: 16px;
 }
+
+/* ---------- guided wizard ---------- */
+.wiz-progress {
+  position: sticky; top: 8px; z-index: 30;
+  display: flex; align-items: center; gap: 4px;
+  padding: 7px 12px; margin-top: 4px;
+  background: rgba(255, 255, 255, .94); backdrop-filter: blur(8px);
+  border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 5px 18px rgba(22, 32, 42, .07);
+}
+.wiz-tab {
+  display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto;
+  height: 34px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--muted); font-size: 12.5px; font-weight: 650; white-space: nowrap;
+}
+.wiz-tab:hover:not(:disabled) { background: #f4f8fa; border-color: var(--line); }
+.wiz-tab .num {
+  width: 22px; height: 22px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #eef2f6; color: #5a6b7d; font-size: 11.5px; font-weight: 800;
+}
+.wiz-tab.current { color: #075e50; background: var(--accent-soft); border-color: #b9e2d7; }
+.wiz-tab.current .num { background: var(--accent); color: #fff; }
+.wiz-tab.done { color: #31506a; }
+.wiz-tab.done .num { background: #d9f2ec; color: #075e50; }
+.wiz-tab.current.done { color: #075e50; }
+.wiz-tab.current.done .num { background: var(--accent); color: #fff; }
+.wiz-tab:disabled { opacity: .42; cursor: not-allowed; }
+.wiz-sep { flex: 1 1 12px; min-width: 8px; height: 2px; background: var(--line); border-radius: 2px; }
+
+.wizard-step { display: none; }
+.wizard-step.active { display: block; animation: wizIn .22s ease-out; }
+@keyframes wizIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.picked-summary {
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  padding: 8px 12px; margin: -2px 0 14px;
+  border-radius: 10px; border: 1px solid #cfe9e1; background: #f3faf8;
+  color: #2d5b50; font-size: 12.5px; font-weight: 600;
+}
+.step-lead { margin: -4px 0 0; font-size: 13.5px; line-height: 1.65; color: #405367; }
+.step-lead strong { color: var(--ink); }
+.step-toolbar { margin-top: 18px; align-items: center; }
+.step-error {
+  margin-top: 12px; padding: 10px 12px; border-radius: 9px;
+  background: var(--warn-soft); border: 1px solid #f3d09a; color: #7a3e05; font-size: 13px;
+}
+.step-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
 .panel h2 {
   margin: 0 0 14px; font-size: 16px; line-height: 1.3; font-weight: 750;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -84,14 +132,21 @@ select:focus, input[type="number"]:focus { border-color: var(--accent-2); box-sh
 input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); }
 
 .block-label { font-size: 12px; color: var(--muted); font-weight: 650; margin-bottom: 7px; }
-.preset-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.preset-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .preset {
-  height: auto; min-height: 66px; padding: 10px 12px; text-align: left; border-radius: 11px;
-  display: flex; flex-direction: column; gap: 3px; background: #fbfcfe; font-weight: 500;
+  height: auto; min-height: 98px; padding: 13px 14px; text-align: left; border-radius: 12px;
+  display: flex; flex-direction: column; gap: 4px; background: #fbfcfe; font-weight: 500;
+  transition: background .15s, border-color .15s, box-shadow .15s, transform .12s;
 }
-.preset b { font-size: 13px; color: var(--ink); }
-.preset span { font-size: 11.5px; color: var(--muted); font-weight: 500; line-height: 1.45; }
-.preset:hover { background: #f7fbfa; border-color: #b9d7cf; }
+.preset:hover { background: #f7fbfa; border-color: var(--accent-2); box-shadow: 0 8px 20px rgba(11, 122, 104, .1); transform: translateY(-1px); }
+.preset b { font-size: 14.5px; color: var(--ink); }
+.preset span { font-size: 12px; color: var(--muted); font-weight: 500; line-height: 1.45; }
+.preset-tag {
+  align-self: flex-start; font-style: normal; font-size: 10.5px; font-weight: 750;
+  color: #075e50; background: #d9f2ec; border-radius: 999px; padding: 1px 7px; margin-bottom: 2px;
+  visibility: hidden;
+}
+.preset.default .preset-tag { visibility: visible; }
 .preset.active { background: var(--accent-soft); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .preset.active b { color: #075e50; }
 .preset.active span { color: #2d6a60; }
@@ -183,12 +238,12 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   background: var(--accent-soft); border: 1px solid #b9e2d7; color: #075e50; font-size: 12px; font-weight: 700;
 }
 .plain-why { flex: 1; min-width: 240px; font-size: 13px; line-height: 1.65; color: #31465a; }
-.action-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+.action-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 button.big { height: 42px; padding: 0 18px; font-size: 14px; border-radius: 10px; }
-.action-note { font-size: 12px; color: var(--muted); }
+.action-note { font-size: 12px; color: var(--muted); flex-basis: 100%; }
 .subhead { margin: 20px 0 4px; font-size: 14px; line-height: 1.4; }
 .subnote { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
-.nudge-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.nudge-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
 .nudge-card {
   height: auto; text-align: left; padding: 12px 13px; border-radius: 12px;
   display: flex; flex-direction: column; gap: 5px; background: #fbfcfe; border: 1px solid var(--line);
@@ -205,6 +260,26 @@ button.big { height: 42px; padding: 0 18px; font-size: 14px; border-radius: 10px
 .nc-desc { font-size: 11.5px; line-height: 1.5; color: var(--muted); }
 .nc-cta { margin-top: 4px; font-size: 12px; font-weight: 700; color: var(--accent); }
 .nudge-card.active .nc-cta { color: #075e50; }
+
+/* step 3: make the choice cards feel like the main decision */
+#stepChoose .nudge-card {
+  padding: 18px 18px 15px; gap: 7px; border-radius: 14px;
+  box-shadow: 0 2px 10px rgba(22, 32, 42, .035);
+  transition: transform .12s, box-shadow .12s, border-color .12s, background .12s;
+}
+#stepChoose .nudge-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 26px rgba(11, 122, 104, .13);
+}
+#stepChoose .nc-role { font-size: 12px; }
+#stepChoose .nc-freq { font-size: 28px; }
+#stepChoose .nc-acc { font-size: 13px; }
+#stepChoose .nc-desc { font-size: 12px; }
+#stepChoose .nc-cta {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 10px; padding-top: 10px; border-top: 1px dashed #d7e5e1; font-size: 13px;
+}
+#stepChoose .nc-cta::after { content: "→"; font-size: 15px; }
 
 .tree-legend {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px;
@@ -315,10 +390,16 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
 @media (max-width: 560px) {
   .wrap { padding: 18px 12px 36px; }
   .panel { padding: 16px 14px 14px; border-radius: 12px; }
+  .panel h2 { flex-wrap: wrap; gap: 4px 12px; }
+  .panel h2 > span:first-child { white-space: nowrap; }
   .grid, .main-grid { grid-template-columns: 1fr; }
   .preset-row { grid-template-columns: 1fr; }
   .metrics { grid-template-columns: 1fr; }
   .tree-wrap { padding: 6px; }
+  .wiz-progress { top: 4px; padding: 6px 5px; gap: 2px; justify-content: space-between; }
+  .wiz-sep { display: none; }
+  .wiz-tab { padding: 0 5px; gap: 4px; font-size: 11.5px; }
+  .wiz-tab .num { width: 20px; height: 20px; font-size: 11px; }
 }
 
   </style>
@@ -328,23 +409,38 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
 
   <header class="hero-head">
     <div class="kicker">STM32 MCO 时钟助手 · 开源</div>
-    <h1>不用啃手册，帮你把 MCO 时钟选好</h1>
-    <p class="lead">选芯片、填目标频率，剩下的交给它。默认方案已经按“频率准、CPU 主频尽量高”排好；不确定就直接用第一张推荐卡。想自己挑时，下面会把<strong>更准</strong>、<strong>CPU 更高</strong>、<strong>更宽松</strong>的替代方案摆在一起，不要求你一定完美命中频率。</p>
+    <h1>不用啃手册，跟着点几下把 MCO 时钟选好</h1>
+    <p class="lead">每一步只做一个选择，<strong>选完就进入下一步</strong>。拿不准的地方已经替你填好默认值，随时可以点上面的步骤条回到上一步改。专家选项放在最后，不用管。</p>
   </header>
 
-  <section class="panel">
-    <h2><span>1 · 告诉它你要做什么</span><span class="head-meta">通常 30 秒完成</span></h2>
+  <nav class="wiz-progress" id="wizProgress" aria-label="步骤">
+    <button type="button" class="wiz-tab" data-step="1"><span class="num">1</span><span class="lbl">选用途</span></button>
+    <span class="wiz-sep"></span>
+    <button type="button" class="wiz-tab" data-step="2"><span class="num">2</span><span class="lbl">确认板子</span></button>
+    <span class="wiz-sep"></span>
+    <button type="button" class="wiz-tab" data-step="3"><span class="num">3</span><span class="lbl">选方案</span></button>
+    <span class="wiz-sep"></span>
+    <button type="button" class="wiz-tab" data-step="4"><span class="num">4</span><span class="lbl">照接线</span></button>
+  </nav>
+
+  <section class="panel wizard-step" data-step="1" id="stepPurpose">
+    <h2><span>1 · 你拿 MCO 驱动什么？</span><span class="head-meta">点一个就进下一步</span></h2>
 
     <div class="preset-block">
-      <div class="block-label">常见用途（点一下自动填好）</div>
+      <div class="block-label">常见用途（不确定就选第一个默认推荐）</div>
       <div class="preset-row" id="presetRow" role="group" aria-label="常见用途预设">
-        <button type="button" class="preset active" data-preset="ads1230"><b>ADS1230 称重传感器</b><span>4.9152 MHz · 10 SPS 最准</span></button>
-        <button type="button" class="preset" data-preset="audio"><b>音频 / 采样时钟</b><span>12.288 MHz · 常见音频主线</span></button>
-        <button type="button" class="preset" data-preset="std8"><b>普通外设 8 MHz</b><span>通用 MCU 外设时钟</span></button>
-        <button type="button" class="preset" data-preset="custom"><b>自己填频率</b><span>直接改下面的目标频率</span></button>
+        <button type="button" class="preset default active" data-preset="ads1230"><i class="preset-tag">默认推荐</i><b>ADS1230 称重传感器</b><span>4.9152 MHz · 10 SPS 最准</span></button>
+        <button type="button" class="preset" data-preset="audio"><i class="preset-tag">默认推荐</i><b>音频 / 采样时钟</b><span>12.288 MHz · 常见音频主线</span></button>
+        <button type="button" class="preset" data-preset="std8"><i class="preset-tag">默认推荐</i><b>普通外设 8 MHz</b><span>通用 MCU 外设时钟</span></button>
+        <button type="button" class="preset" data-preset="custom"><i class="preset-tag">默认推荐</i><b>自己填频率</b><span>在下一步直接填目标频率</span></button>
       </div>
       <div class="preset-note" id="presetNote">ADS1230 用 4.9152 MHz 主时钟时，10 SPS 采样率与 50/60 Hz 陷波最准确。</div>
     </div>
+  </section>
+
+  <section class="panel wizard-step" data-step="2" id="stepBoard">
+    <h2><span>2 · 确认你的板子</span><span class="head-meta">已填好默认值，通常直接点下一步</span></h2>
+    <div class="picked-summary" id="pickedSummary">你选的用途：ADS1230 称重传感器 · 目标 4.9152 MHz</div>
 
     <div class="grid main-grid">
       <div class="field field-wide">
@@ -360,15 +456,15 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
       <div class="field">
         <label for="ftarget">想让 MCO 输出多少 MHz？</label>
         <input id="ftarget" type="number" value="4.9152" step="0.0001" min="0.000001" inputmode="decimal">
-        <small class="field-help">不确定就保留上面的用途预设。</small>
+        <small class="field-help" id="targetHelp">不确定就保留上一步用途预设填好的值。</small>
       </div>
     </div>
 
-    <div class="toolbar">
-      <button class="primary" id="solveBtn" type="button">重新推荐方案</button>
-      <button id="copyBtn" type="button">复制推荐配置</button>
-      <button id="csvBtn" type="button">导出 CSV</button>
+    <div class="toolbar step-toolbar">
+      <button class="primary big" id="solveBtn" type="button">下一步：看看推荐方案 →</button>
+      <button id="backToPurposeBtn" type="button">← 上一步</button>
     </div>
+    <div class="step-error" id="step2Error" hidden></div>
     <div class="hint" id="inputHint">经 PLL 时填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；求解器会自动选好前置分频、PLLM/PLLN/PLL 抽头和 MCO 分频。</div>
 
     <details class="adv" id="advancedBox">
@@ -422,8 +518,18 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
     </details>
   </section>
 
-  <section class="panel recommend-panel">
-    <h2><span>2 · 推荐方案</span><span id="cost" class="head-meta"></span></h2>
+  <section class="panel wizard-step" data-step="3" id="stepChoose">
+    <h2><span>3 · 选一个方案</span><span class="head-meta" id="step3Meta">按你的板子归纳成几种取舍</span></h2>
+    <p class="step-lead">不用看原始表格。下面每张卡是一种取舍，<strong>点一张就进入下一步</strong>，看它具体怎么接线、复制参数。拿不准就点第一张「推荐默认」。</p>
+    <div class="nudge-cards" id="nudgeCards"></div>
+    <div class="empty" id="step3Empty" hidden></div>
+    <div class="step-actions">
+      <button id="backToBoardBtn" type="button">← 回去改芯片或时钟</button>
+    </div>
+  </section>
+
+  <section class="panel wizard-step recommend-panel" data-step="4" id="stepResult">
+    <h2><span>4 · 照这个配置</span><span id="step4Meta" class="head-meta"></span></h2>
     <div class="nudge-lead">
       <span class="default-pill" id="defaultPill">默认推荐</span>
       <span class="plain-why" id="plainWhy">正在计算…</span>
@@ -446,20 +552,18 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
     <div class="verdict" id="verdict">—</div>
     <div class="action-row">
       <button class="primary big" id="copyMainBtn" type="button">采用推荐配置 · 复制</button>
+      <button id="csvBtn" type="button">导出 CSV</button>
+      <button id="backToChoicesBtn" type="button">← 换个方案</button>
       <span class="action-note" id="actionNote">复制后可直接按参数配置 RCC / MCO 寄存器。</span>
     </div>
-
-    <h3 class="subhead">想换一换？把几种取舍摆在一起</h3>
-    <p class="subnote">不用自己翻 200 行表格：默认卡最稳；如果更在意 CPU 主频，可以直接点后面的替代卡，下面的时钟树和复制按钮会跟着变。</p>
-    <div class="nudge-cards" id="nudgeCards"></div>
   </section>
 
-  <section class="panel">
-    <h2><span>3 · 它是怎么接的</span><span id="chainMeta" class="head-meta"></span></h2>
+  <section class="panel wizard-step" data-step="4">
+    <h2><span>它是怎么接的</span><span id="chainMeta" class="head-meta"></span></h2>
     <div class="tree-legend">
       <span><i class="lg lg-on"></i>高亮 = 当前选中方案的 MCO 路径</span>
       <span><i class="lg lg-main"></i>灰蓝 = 仅展示的主时钟链</span>
-      <span>点上面的替代卡或下方候选表可切换路径</span>
+      <span>点上方“换个方案”或下方候选表可切换路径</span>
     </div>
     <div class="tree-wrap">
       <svg id="clockTree" class="tree" viewBox="0 0 1180 230" role="img" aria-label="主时钟链与 MCO 支路时钟树"></svg>
@@ -467,7 +571,7 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
     <div class="hint" id="chainNote">PLL 输出抽头与 MCO 预分频均由求解器枚举；主时钟链不参与本次 MCO 求解。</div>
   </section>
 
-  <section class="panel fold-panel">
+  <section class="panel fold-panel wizard-step" data-step="4">
     <details class="adv" id="expertBox">
       <summary>专家查看：全部候选方案（按频率精度档分类，相似分频组合自动折叠）</summary>
       <h2 class="details-title">候选方案 <span id="countText" class="head-meta"></span></h2>
@@ -485,11 +589,11 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
         </table>
       </div>
       <div class="empty" id="emptyState" hidden></div>
-      <div class="hint">按频率精度档分类（精确匹配 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）；同一精度档内优先 CPU 主频潜力更高的方案，同类分频组合自动折叠为一行，点“展开其余”查看等价分频。点击任意一行会同步到上方推荐方案；CSV 导出最多 200 条。</div>
+      <div class="hint">按频率精度档分类（精确匹配 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）；同一精度档内优先 CPU 主频潜力更高的方案，同类分频组合自动折叠为一行，点“展开其余”查看等价分频。点击任意一行会同步到上方方案；CSV 导出最多 200 条。</div>
     </details>
   </section>
 
-  <section class="panel fold-panel">
+  <section class="panel fold-panel wizard-step" data-step="4">
     <details class="adv" id="refBox">
       <summary>各系列约束与依据 <span id="profileConf" class="head-meta"></span></summary>
       <div class="proof" id="profileNote">—</div>
@@ -508,7 +612,7 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
     </details>
   </section>
 
-  <section class="panel notes fold-panel">
+  <section class="panel notes fold-panel wizard-step" data-step="4">
     <details class="adv" id="notesBox">
       <summary>建模说明与已知边界</summary>
       <div class="notes-body">
@@ -1620,29 +1724,38 @@ const state = {
   target: 0,
   srcF: 0,
   tierFilter: 'all',
-  preset: 'ads1230'
+  preset: 'ads1230',
+  step: 1,
+  maxStep: 1,
+  choiceConfirmed: false
 };
+
+const STEP_TOTAL = 4;
 
 const PRESETS = {
   ads1230: {
+    label: 'ADS1230 称重传感器',
     target: 4.9152,
     ads: true,
     note: 'ADS1230 用 4.9152 MHz 主时钟时，10 SPS 采样率与 50/60 Hz 陷波最准确。'
   },
   audio: {
+    label: '音频 / 采样时钟',
     target: 12.288,
     ads: false,
     note: '12.288 MHz 是音频采样常用主时钟（48 kHz 的整数倍），按这个目标来找即可。'
   },
   std8: {
+    label: '普通外设 8 MHz',
     target: 8,
     ads: false,
     note: '8 MHz 适合普通 MCU 外设 / 调试时钟；如果只是要一个稳妥的方波，用这个最简单。'
   },
   custom: {
+    label: '自己填频率',
     target: null,
     ads: false,
-    note: '在“想让 MCO 输出多少 MHz？”里直接填你的目标频率即可。'
+    note: '在下一步“想让 MCO 输出多少 MHz？”里直接填你的目标频率即可。'
   }
 };
 
@@ -1689,10 +1802,65 @@ function init() {
 
   fillPins('MCO1');
   renderLibrary();
+  bindWizard();
   bindEvents();
   bindPresets();
   syncUi();
   solve();
+  updatePickedSummary();
+  setStep(1, { scroll: false });
+}
+
+/* ---------- guided wizard ---------- */
+function updateProgress() {
+  const nav = $('wizProgress');
+  if (!nav) return;
+  for (const btn of nav.querySelectorAll('.wiz-tab')) {
+    const n = Number(btn.dataset.step);
+    const done = n < state.step || (n === state.step && n === STEP_TOTAL);
+    btn.classList.toggle('current', n === state.step);
+    btn.classList.toggle('done', done);
+    btn.disabled = n > state.maxStep;
+    const num = btn.querySelector('.num');
+    if (num) num.textContent = done ? '✓' : String(n);
+    if (n === state.step) btn.setAttribute('aria-current', 'step');
+    else btn.removeAttribute('aria-current');
+  }
+  for (const sec of document.querySelectorAll('.wizard-step')) {
+    sec.classList.toggle('active', Number(sec.dataset.step) === state.step);
+  }
+}
+
+function setStep(step, opts = {}) {
+  const n = Math.max(1, Math.min(STEP_TOTAL, step));
+  state.step = n;
+  state.maxStep = Math.max(state.maxStep, n);
+  updateProgress();
+  if (opts.scroll !== false) window.scrollTo(0, 0);
+}
+
+function updatePickedSummary() {
+  const el = $('pickedSummary');
+  if (!el) return;
+  const pr = PRESETS[state.preset];
+  const target = Number($('ftarget').value);
+  const targetText = target > 0 ? ` · 目标 ${formatFreq(target, 6)} MHz` : '';
+  el.textContent = `你选的用途：${pr ? pr.label : '自定义'}${targetText}`;
+}
+
+function invalidateChoice() {
+  state.choiceConfirmed = false;
+  if (state.step <= 2) state.maxStep = Math.min(state.maxStep, 2);
+  updateProgress();
+}
+
+function bindWizard() {
+  for (const btn of document.querySelectorAll('#wizProgress .wiz-tab')) {
+    btn.addEventListener('click', () => {
+      const n = Number(btn.dataset.step);
+      if (!btn.disabled && n <= state.maxStep) setStep(n);
+    });
+  }
 }
 
 function setActivePreset(id) {
@@ -1702,6 +1870,12 @@ function setActivePreset(id) {
   }
   const pr = PRESETS[id];
   if ($('presetNote') && pr) $('presetNote').textContent = pr.note;
+  if ($('targetHelp')) {
+    $('targetHelp').textContent = id === 'custom'
+      ? '在这里填你想要的 MCO 输出频率，然后点下一步。'
+      : '已经按上一步的用途填好；要微调也可以直接改。';
+  }
+  updatePickedSummary();
 }
 
 function bindPresets() {
@@ -1713,22 +1887,30 @@ function bindPresets() {
 function applyPreset(id) {
   const pr = PRESETS[id];
   if (!pr) return;
+  state.choiceConfirmed = false;
+  state.maxStep = 2;
   setActivePreset(id);
   if (pr.target != null) $('ftarget').value = pr.target;
   $('adsCheck').checked = !!pr.ads;
+  solve();
+  updatePickedSummary();
+  setStep(2);
   if (id === 'custom') {
     $('ftarget').focus();
     if ($('ftarget').select) $('ftarget').select();
   }
-  solve();
 }
 
 function markCustomPresetIfNeeded() {
   const pr = PRESETS[state.preset];
-  if (!pr || pr.target == null) return;
+  if (!pr || pr.target == null) {
+    updatePickedSummary();
+    return;
+  }
   if (Math.abs(Number($('ftarget').value) - pr.target) > 1e-9) {
     setActivePreset('custom');
     if ($('adsCheck').checked) $('adsCheck').checked = false;
+    updatePickedSummary();
   }
 }
 
@@ -1922,17 +2104,19 @@ function solve() {
   const pin = findPin(p, $('pin').value);
   state.profile = p;
   state.pin = pin;
+  state.choiceConfirmed = false;
+  if (state.step <= 2) state.maxStep = Math.min(state.maxStep, 2);
   const inp = readInputs();
   state.target = inp.target;
   state.srcF = inp.srcF;
 
   if (!(inp.srcF > 0) || !(inp.target > 0)) {
     showEmpty('源频率或目标频率不合法。', p, pin);
-    return;
+    return false;
   }
   if (currentPath() === 'pll' && !p.pll) {
     showEmpty('该系列没有 PLL，请选择“源直通”。', p, pin);
-    return;
+    return false;
   }
 
   const vcoOverride = p.id === 'custom' && inp.cvcoMin > 0 && inp.cvcoMax > inp.cvcoMin
@@ -1955,19 +2139,26 @@ function solve() {
   state.tierFilter = 'all';
 
   const keptForUi = 50;
-  $('cost').textContent = `耗时 ${res.stats.ms.toFixed(0)} ms · 生成 ${res.stats.generated} 组` +
-    (res.stats.excluded ? ` · 过滤越界 ${res.stats.excluded} 组` : '') +
-    (res.stats.generated > keptForUi ? ` · 保留前 ${Math.min(keptForUi, res.candidates.length)} 条` : '');
+  if ($('cost')) {
+    $('cost').textContent = `耗时 ${res.stats.ms.toFixed(0)} ms · 生成 ${res.stats.generated} 组` +
+      (res.stats.excluded ? ` · 过滤越界 ${res.stats.excluded} 组` : '') +
+      (res.stats.generated > keptForUi ? ` · 保留前 ${Math.min(keptForUi, res.candidates.length)} 条` : '');
+  }
 
   if (!res.candidates.length) {
     showEmpty('没有满足该档全部约束的组合：请检查源频率 / 目标频率、切换“经 PLL / 源直通”，或改选其他系列 / 自定义 VCO 范围。', p, pin);
-    return;
+    return false;
   }
+
+  if ($('step2Error')) { $('step2Error').hidden = true; $('step2Error').textContent = ''; }
+  if ($('step3Empty')) { $('step3Empty').hidden = true; $('step3Empty').textContent = ''; }
 
   renderBest(p, pin, res.candidates[0], inp.target);
   renderTable(p, pin, res.candidates, inp.target, keptForUi);
   renderNudgeCards(p, pin, res.candidates);
   renderChain(res.candidates[state.selectedIndex], p, pin, inp);
+  updateProgress();
+  return true;
 }
 
 function accuracyPlain(ppm) {
@@ -1996,13 +2187,23 @@ const NUDGE_ROLES = {
   near: ['高精度替代', '误差 ≤ ±0.01%，精度几乎不损失'],
   usable: ['CPU 更高', '误差 ≤ ±0.1%，换取更高 CPU 主频'],
   coarse: ['更宽松', '误差 ≤ ±1.6%，只对精度要求低时选'],
-  far: ['偏差较大', '不建议优先使用']
+  far: ['偏差较大', '建议回上一步换芯片或输入源，或放宽目标']
 };
 
 function renderNudgeCards(p, pin, candidates) {
   const box = $('nudgeCards');
   if (!box) return;
   box.textContent = '';
+  if (!candidates || !candidates.length) {
+    if ($('step3Meta')) $('step3Meta').textContent = '没有找到可用方案';
+    if ($('step3Empty')) {
+      $('step3Empty').hidden = false;
+      $('step3Empty').textContent = '按当前条件没有算出方案。请回上一步改源频率、目标频率或芯片。';
+    }
+    return;
+  }
+  if ($('step3Empty')) $('step3Empty').hidden = true;
+
   const seen = new Set();
   const picks = [];
   for (let i = 0; i < candidates.length && picks.length < 3; i++) {
@@ -2013,16 +2214,25 @@ function renderNudgeCards(p, pin, candidates) {
   }
   if (!picks.length && candidates.length) picks.push(0);
 
+  if ($('step3Meta')) {
+    const onlyFar = picks.every((i) => accuracyTierInfo(candidates[i].ppm).id === 'far');
+    $('step3Meta').textContent = onlyFar
+      ? `只找到 ${picks.length} 个偏差较大的组合，建议回去改芯片或输入源`
+      : `按你的板子算出 ${candidates.length} 个可行组合，归纳成 ${picks.length} 种取舍`;
+  }
+
   for (const idx of picks) {
     const c = candidates[idx];
     const tier = accuracyTierInfo(c.ppm);
     const role = NUDGE_ROLES[tier.id] || [tier.label, tier.desc];
-    const isDefault = idx === 0;
-    const active = idx === state.selectedIndex;
+    const isFar = tier.id === 'far';
+    const isDefault = idx === 0 && !isFar;
+    const active = idx === state.selectedIndex && state.choiceConfirmed;
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'nudge-card' + (isDefault ? ' default-card' : '') + (active ? ' active' : '');
     card.dataset.idx = String(idx);
+    card.dataset.far = isFar ? '1' : '0';
     const cpuText = c.cpuFreq != null
       ? `CPU ${formatFreq(c.cpuFreq, 1)} MHz${p && p.cpuMax ? ` / 上限 ${p.cpuMax} MHz` : ''}`
       : 'CPU 潜力 —';
@@ -2032,13 +2242,17 @@ function renderNudgeCards(p, pin, candidates) {
       extra += a.pass ? ' · ADS1230 ✓' : ' · ADS1230 超 ±1Hz';
     }
     card.innerHTML =
-      `<span class="nc-role">${isDefault ? '默认推荐 · ' : ''}${esc(role[0])}</span>` +
+      `<span class="nc-role">${isDefault ? '推荐默认 · ' : ''}${esc(role[0])}</span>` +
       `<span class="nc-freq">${esc(formatFreq(c.out, 6))}<small>MHz</small></span>` +
       `<span class="nc-acc">${esc(tier.label)} · ${esc(tier.id === 'exact' ? '0 ppm（刚刚好）' : signed(c.ppm, 1) + ' ppm')}</span>` +
       `<span class="nc-cpu">${esc(cpuText)}</span>` +
       `<span class="nc-desc">${esc(role[1])} · ${esc(extra)}</span>` +
-      `<span class="nc-cta">${active ? '当前选择 ✓' : '选这个'}</span>`;
-    card.addEventListener('click', () => selectRow(idx));
+      `<span class="nc-cta">${active ? '当前选择 ✓ · 继续' : (isFar ? '仍要看这个' : '就选这个')}</span>`;
+    card.addEventListener('click', () => {
+      state.choiceConfirmed = true;
+      selectRow(idx);
+      setStep(4);
+    });
     box.appendChild(card);
   }
   updateNudgeSelection();
@@ -2047,16 +2261,20 @@ function renderNudgeCards(p, pin, candidates) {
 function updateNudgeSelection() {
   for (const card of document.querySelectorAll('#nudgeCards .nudge-card')) {
     const idx = Number(card.dataset.idx);
-    const active = idx === state.selectedIndex;
+    const active = idx === state.selectedIndex && state.choiceConfirmed;
     card.classList.toggle('active', active);
     const cta = card.querySelector('.nc-cta');
-    if (cta) cta.textContent = active ? '当前选择 ✓' : '选这个';
+    const base = card.dataset.far === '1' ? '仍要看这个' : '就选这个';
+    if (cta) cta.textContent = active ? '当前选择 ✓ · 继续' : base;
   }
 }
 
 function renderBest(p, pin, b, target) {
   const tier = accuracyTierInfo(b.ppm);
   const isDefault = state.selectedIndex === 0;
+  if ($('step4Meta')) {
+    $('step4Meta').textContent = `${p.group} · 输入 ${formatFreq(state.srcF, 4)} MHz → 目标 ${formatFreq(state.target, 4)} MHz`;
+  }
   if ($('defaultPill')) {
     $('defaultPill').textContent = isDefault ? `已帮你选好默认方案 · ${tier.label}` : `你选择了替代方案 · ${tier.label}`;
   }
@@ -2330,6 +2548,16 @@ function showEmpty(msg, p, pin) {
   $('bestChips').textContent = '';
   if ($('tierBar')) $('tierBar').textContent = '';
   if ($('nudgeCards')) $('nudgeCards').textContent = '';
+  if ($('step2Error')) {
+    $('step2Error').hidden = false;
+    $('step2Error').textContent = msg;
+  }
+  if ($('step3Meta')) $('step3Meta').textContent = '没有找到可用方案';
+  if ($('step3Empty')) {
+    $('step3Empty').hidden = false;
+    $('step3Empty').textContent = msg;
+  }
+  if ($('step4Meta')) $('step4Meta').textContent = '';
   if ($('plainWhy')) $('plainWhy').textContent = msg;
   if ($('defaultPill')) $('defaultPill').textContent = '暂无方案';
   if ($('copyMainBtn')) $('copyMainBtn').textContent = '暂无可用方案 · 复制';
@@ -2338,7 +2566,7 @@ function showEmpty(msg, p, pin) {
   v.className = 'verdict warn';
   v.textContent = msg;
   $('countText').textContent = '';
-  $('cost').textContent = '';
+  if ($('cost')) $('cost').textContent = '';
   renderChain(null, p || state.profile, pin || state.pin, readInputs());
 }
 
@@ -2600,37 +2828,60 @@ function bindEvents() {
     state.profileId = $('mcu').value;
     state.tapKey = 'auto';
     fillPins($('pin').value);
+    invalidateChoice();
     syncUi();
     solve();
   });
   $('pin').addEventListener('change', () => {
     state.pinId = $('pin').value;
     state.tapKey = 'auto';
+    invalidateChoice();
     syncUi();
     solve();
   });
   $('path').addEventListener('change', () => {
     state.path = $('path').value;
     state.tapKey = 'auto';
+    invalidateChoice();
     syncUi();
     solve();
   });
   $('pllTap').addEventListener('change', () => {
     state.tapKey = $('pllTap').value;
+    invalidateChoice();
     solve();
   });
-  $('evenOnly').addEventListener('change', solve);
-  $('adsCheck').addEventListener('change', solve);
+  $('evenOnly').addEventListener('change', () => {
+    invalidateChoice();
+    solve();
+  });
+  $('adsCheck').addEventListener('change', () => {
+    invalidateChoice();
+    solve();
+  });
 
   for (const id of ['src', 'ftarget', 'sysclk', 'ahbdiv', 'apbdiv', 'cvcoMin', 'cvcoMax']) {
     $(id).addEventListener('input', () => {
       if (id === 'ftarget') markCustomPresetIfNeeded();
+      updatePickedSummary();
+      invalidateChoice();
       clearTimeout(solveTimer);
       solveTimer = setTimeout(solve, 120);
     });
   }
-  $('solveBtn').addEventListener('click', solve);
-  $('copyBtn').addEventListener('click', copyConfig);
+
+  $('solveBtn').addEventListener('click', () => {
+    const ok = solve();
+    if (ok) {
+      setStep(3);
+    } else {
+      setStep(2);
+    }
+  });
+  if ($('backToPurposeBtn')) $('backToPurposeBtn').addEventListener('click', () => setStep(1));
+  if ($('backToBoardBtn')) $('backToBoardBtn').addEventListener('click', () => setStep(2));
+  if ($('backToChoicesBtn')) $('backToChoicesBtn').addEventListener('click', () => setStep(3));
+  if ($('copyBtn')) $('copyBtn').addEventListener('click', copyConfig);
   if ($('copyMainBtn')) $('copyMainBtn').addEventListener('click', copyConfig);
   $('csvBtn').addEventListener('click', exportCsv);
 }

@@ -27,29 +27,38 @@ const state = {
   target: 0,
   srcF: 0,
   tierFilter: 'all',
-  preset: 'ads1230'
+  preset: 'ads1230',
+  step: 1,
+  maxStep: 1,
+  choiceConfirmed: false
 };
+
+const STEP_TOTAL = 4;
 
 const PRESETS = {
   ads1230: {
+    label: 'ADS1230 称重传感器',
     target: 4.9152,
     ads: true,
     note: 'ADS1230 用 4.9152 MHz 主时钟时，10 SPS 采样率与 50/60 Hz 陷波最准确。'
   },
   audio: {
+    label: '音频 / 采样时钟',
     target: 12.288,
     ads: false,
     note: '12.288 MHz 是音频采样常用主时钟（48 kHz 的整数倍），按这个目标来找即可。'
   },
   std8: {
+    label: '普通外设 8 MHz',
     target: 8,
     ads: false,
     note: '8 MHz 适合普通 MCU 外设 / 调试时钟；如果只是要一个稳妥的方波，用这个最简单。'
   },
   custom: {
+    label: '自己填频率',
     target: null,
     ads: false,
-    note: '在“想让 MCO 输出多少 MHz？”里直接填你的目标频率即可。'
+    note: '在下一步“想让 MCO 输出多少 MHz？”里直接填你的目标频率即可。'
   }
 };
 
@@ -96,10 +105,65 @@ function init() {
 
   fillPins('MCO1');
   renderLibrary();
+  bindWizard();
   bindEvents();
   bindPresets();
   syncUi();
   solve();
+  updatePickedSummary();
+  setStep(1, { scroll: false });
+}
+
+/* ---------- guided wizard ---------- */
+function updateProgress() {
+  const nav = $('wizProgress');
+  if (!nav) return;
+  for (const btn of nav.querySelectorAll('.wiz-tab')) {
+    const n = Number(btn.dataset.step);
+    const done = n < state.step || (n === state.step && n === STEP_TOTAL);
+    btn.classList.toggle('current', n === state.step);
+    btn.classList.toggle('done', done);
+    btn.disabled = n > state.maxStep;
+    const num = btn.querySelector('.num');
+    if (num) num.textContent = done ? '✓' : String(n);
+    if (n === state.step) btn.setAttribute('aria-current', 'step');
+    else btn.removeAttribute('aria-current');
+  }
+  for (const sec of document.querySelectorAll('.wizard-step')) {
+    sec.classList.toggle('active', Number(sec.dataset.step) === state.step);
+  }
+}
+
+function setStep(step, opts = {}) {
+  const n = Math.max(1, Math.min(STEP_TOTAL, step));
+  state.step = n;
+  state.maxStep = Math.max(state.maxStep, n);
+  updateProgress();
+  if (opts.scroll !== false) window.scrollTo(0, 0);
+}
+
+function updatePickedSummary() {
+  const el = $('pickedSummary');
+  if (!el) return;
+  const pr = PRESETS[state.preset];
+  const target = Number($('ftarget').value);
+  const targetText = target > 0 ? ` · 目标 ${formatFreq(target, 6)} MHz` : '';
+  el.textContent = `你选的用途：${pr ? pr.label : '自定义'}${targetText}`;
+}
+
+function invalidateChoice() {
+  state.choiceConfirmed = false;
+  if (state.step <= 2) state.maxStep = Math.min(state.maxStep, 2);
+  updateProgress();
+}
+
+function bindWizard() {
+  for (const btn of document.querySelectorAll('#wizProgress .wiz-tab')) {
+    btn.addEventListener('click', () => {
+      const n = Number(btn.dataset.step);
+      if (!btn.disabled && n <= state.maxStep) setStep(n);
+    });
+  }
 }
 
 function setActivePreset(id) {
@@ -109,6 +173,12 @@ function setActivePreset(id) {
   }
   const pr = PRESETS[id];
   if ($('presetNote') && pr) $('presetNote').textContent = pr.note;
+  if ($('targetHelp')) {
+    $('targetHelp').textContent = id === 'custom'
+      ? '在这里填你想要的 MCO 输出频率，然后点下一步。'
+      : '已经按上一步的用途填好；要微调也可以直接改。';
+  }
+  updatePickedSummary();
 }
 
 function bindPresets() {
@@ -120,22 +190,30 @@ function bindPresets() {
 function applyPreset(id) {
   const pr = PRESETS[id];
   if (!pr) return;
+  state.choiceConfirmed = false;
+  state.maxStep = 2;
   setActivePreset(id);
   if (pr.target != null) $('ftarget').value = pr.target;
   $('adsCheck').checked = !!pr.ads;
+  solve();
+  updatePickedSummary();
+  setStep(2);
   if (id === 'custom') {
     $('ftarget').focus();
     if ($('ftarget').select) $('ftarget').select();
   }
-  solve();
 }
 
 function markCustomPresetIfNeeded() {
   const pr = PRESETS[state.preset];
-  if (!pr || pr.target == null) return;
+  if (!pr || pr.target == null) {
+    updatePickedSummary();
+    return;
+  }
   if (Math.abs(Number($('ftarget').value) - pr.target) > 1e-9) {
     setActivePreset('custom');
     if ($('adsCheck').checked) $('adsCheck').checked = false;
+    updatePickedSummary();
   }
 }
 
@@ -329,17 +407,19 @@ function solve() {
   const pin = findPin(p, $('pin').value);
   state.profile = p;
   state.pin = pin;
+  state.choiceConfirmed = false;
+  if (state.step <= 2) state.maxStep = Math.min(state.maxStep, 2);
   const inp = readInputs();
   state.target = inp.target;
   state.srcF = inp.srcF;
 
   if (!(inp.srcF > 0) || !(inp.target > 0)) {
     showEmpty('源频率或目标频率不合法。', p, pin);
-    return;
+    return false;
   }
   if (currentPath() === 'pll' && !p.pll) {
     showEmpty('该系列没有 PLL，请选择“源直通”。', p, pin);
-    return;
+    return false;
   }
 
   const vcoOverride = p.id === 'custom' && inp.cvcoMin > 0 && inp.cvcoMax > inp.cvcoMin
@@ -362,19 +442,26 @@ function solve() {
   state.tierFilter = 'all';
 
   const keptForUi = 50;
-  $('cost').textContent = `耗时 ${res.stats.ms.toFixed(0)} ms · 生成 ${res.stats.generated} 组` +
-    (res.stats.excluded ? ` · 过滤越界 ${res.stats.excluded} 组` : '') +
-    (res.stats.generated > keptForUi ? ` · 保留前 ${Math.min(keptForUi, res.candidates.length)} 条` : '');
+  if ($('cost')) {
+    $('cost').textContent = `耗时 ${res.stats.ms.toFixed(0)} ms · 生成 ${res.stats.generated} 组` +
+      (res.stats.excluded ? ` · 过滤越界 ${res.stats.excluded} 组` : '') +
+      (res.stats.generated > keptForUi ? ` · 保留前 ${Math.min(keptForUi, res.candidates.length)} 条` : '');
+  }
 
   if (!res.candidates.length) {
     showEmpty('没有满足该档全部约束的组合：请检查源频率 / 目标频率、切换“经 PLL / 源直通”，或改选其他系列 / 自定义 VCO 范围。', p, pin);
-    return;
+    return false;
   }
+
+  if ($('step2Error')) { $('step2Error').hidden = true; $('step2Error').textContent = ''; }
+  if ($('step3Empty')) { $('step3Empty').hidden = true; $('step3Empty').textContent = ''; }
 
   renderBest(p, pin, res.candidates[0], inp.target);
   renderTable(p, pin, res.candidates, inp.target, keptForUi);
   renderNudgeCards(p, pin, res.candidates);
   renderChain(res.candidates[state.selectedIndex], p, pin, inp);
+  updateProgress();
+  return true;
 }
 
 function accuracyPlain(ppm) {
@@ -403,13 +490,23 @@ const NUDGE_ROLES = {
   near: ['高精度替代', '误差 ≤ ±0.01%，精度几乎不损失'],
   usable: ['CPU 更高', '误差 ≤ ±0.1%，换取更高 CPU 主频'],
   coarse: ['更宽松', '误差 ≤ ±1.6%，只对精度要求低时选'],
-  far: ['偏差较大', '不建议优先使用']
+  far: ['偏差较大', '建议回上一步换芯片或输入源，或放宽目标']
 };
 
 function renderNudgeCards(p, pin, candidates) {
   const box = $('nudgeCards');
   if (!box) return;
   box.textContent = '';
+  if (!candidates || !candidates.length) {
+    if ($('step3Meta')) $('step3Meta').textContent = '没有找到可用方案';
+    if ($('step3Empty')) {
+      $('step3Empty').hidden = false;
+      $('step3Empty').textContent = '按当前条件没有算出方案。请回上一步改源频率、目标频率或芯片。';
+    }
+    return;
+  }
+  if ($('step3Empty')) $('step3Empty').hidden = true;
+
   const seen = new Set();
   const picks = [];
   for (let i = 0; i < candidates.length && picks.length < 3; i++) {
@@ -420,16 +517,25 @@ function renderNudgeCards(p, pin, candidates) {
   }
   if (!picks.length && candidates.length) picks.push(0);
 
+  if ($('step3Meta')) {
+    const onlyFar = picks.every((i) => accuracyTierInfo(candidates[i].ppm).id === 'far');
+    $('step3Meta').textContent = onlyFar
+      ? `只找到 ${picks.length} 个偏差较大的组合，建议回去改芯片或输入源`
+      : `按你的板子算出 ${candidates.length} 个可行组合，归纳成 ${picks.length} 种取舍`;
+  }
+
   for (const idx of picks) {
     const c = candidates[idx];
     const tier = accuracyTierInfo(c.ppm);
     const role = NUDGE_ROLES[tier.id] || [tier.label, tier.desc];
-    const isDefault = idx === 0;
-    const active = idx === state.selectedIndex;
+    const isFar = tier.id === 'far';
+    const isDefault = idx === 0 && !isFar;
+    const active = idx === state.selectedIndex && state.choiceConfirmed;
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'nudge-card' + (isDefault ? ' default-card' : '') + (active ? ' active' : '');
     card.dataset.idx = String(idx);
+    card.dataset.far = isFar ? '1' : '0';
     const cpuText = c.cpuFreq != null
       ? `CPU ${formatFreq(c.cpuFreq, 1)} MHz${p && p.cpuMax ? ` / 上限 ${p.cpuMax} MHz` : ''}`
       : 'CPU 潜力 —';
@@ -439,13 +545,17 @@ function renderNudgeCards(p, pin, candidates) {
       extra += a.pass ? ' · ADS1230 ✓' : ' · ADS1230 超 ±1Hz';
     }
     card.innerHTML =
-      `<span class="nc-role">${isDefault ? '默认推荐 · ' : ''}${esc(role[0])}</span>` +
+      `<span class="nc-role">${isDefault ? '推荐默认 · ' : ''}${esc(role[0])}</span>` +
       `<span class="nc-freq">${esc(formatFreq(c.out, 6))}<small>MHz</small></span>` +
       `<span class="nc-acc">${esc(tier.label)} · ${esc(tier.id === 'exact' ? '0 ppm（刚刚好）' : signed(c.ppm, 1) + ' ppm')}</span>` +
       `<span class="nc-cpu">${esc(cpuText)}</span>` +
       `<span class="nc-desc">${esc(role[1])} · ${esc(extra)}</span>` +
-      `<span class="nc-cta">${active ? '当前选择 ✓' : '选这个'}</span>`;
-    card.addEventListener('click', () => selectRow(idx));
+      `<span class="nc-cta">${active ? '当前选择 ✓ · 继续' : (isFar ? '仍要看这个' : '就选这个')}</span>`;
+    card.addEventListener('click', () => {
+      state.choiceConfirmed = true;
+      selectRow(idx);
+      setStep(4);
+    });
     box.appendChild(card);
   }
   updateNudgeSelection();
@@ -454,16 +564,20 @@ function renderNudgeCards(p, pin, candidates) {
 function updateNudgeSelection() {
   for (const card of document.querySelectorAll('#nudgeCards .nudge-card')) {
     const idx = Number(card.dataset.idx);
-    const active = idx === state.selectedIndex;
+    const active = idx === state.selectedIndex && state.choiceConfirmed;
     card.classList.toggle('active', active);
     const cta = card.querySelector('.nc-cta');
-    if (cta) cta.textContent = active ? '当前选择 ✓' : '选这个';
+    const base = card.dataset.far === '1' ? '仍要看这个' : '就选这个';
+    if (cta) cta.textContent = active ? '当前选择 ✓ · 继续' : base;
   }
 }
 
 function renderBest(p, pin, b, target) {
   const tier = accuracyTierInfo(b.ppm);
   const isDefault = state.selectedIndex === 0;
+  if ($('step4Meta')) {
+    $('step4Meta').textContent = `${p.group} · 输入 ${formatFreq(state.srcF, 4)} MHz → 目标 ${formatFreq(state.target, 4)} MHz`;
+  }
   if ($('defaultPill')) {
     $('defaultPill').textContent = isDefault ? `已帮你选好默认方案 · ${tier.label}` : `你选择了替代方案 · ${tier.label}`;
   }
@@ -737,6 +851,16 @@ function showEmpty(msg, p, pin) {
   $('bestChips').textContent = '';
   if ($('tierBar')) $('tierBar').textContent = '';
   if ($('nudgeCards')) $('nudgeCards').textContent = '';
+  if ($('step2Error')) {
+    $('step2Error').hidden = false;
+    $('step2Error').textContent = msg;
+  }
+  if ($('step3Meta')) $('step3Meta').textContent = '没有找到可用方案';
+  if ($('step3Empty')) {
+    $('step3Empty').hidden = false;
+    $('step3Empty').textContent = msg;
+  }
+  if ($('step4Meta')) $('step4Meta').textContent = '';
   if ($('plainWhy')) $('plainWhy').textContent = msg;
   if ($('defaultPill')) $('defaultPill').textContent = '暂无方案';
   if ($('copyMainBtn')) $('copyMainBtn').textContent = '暂无可用方案 · 复制';
@@ -745,7 +869,7 @@ function showEmpty(msg, p, pin) {
   v.className = 'verdict warn';
   v.textContent = msg;
   $('countText').textContent = '';
-  $('cost').textContent = '';
+  if ($('cost')) $('cost').textContent = '';
   renderChain(null, p || state.profile, pin || state.pin, readInputs());
 }
 
@@ -1007,37 +1131,60 @@ function bindEvents() {
     state.profileId = $('mcu').value;
     state.tapKey = 'auto';
     fillPins($('pin').value);
+    invalidateChoice();
     syncUi();
     solve();
   });
   $('pin').addEventListener('change', () => {
     state.pinId = $('pin').value;
     state.tapKey = 'auto';
+    invalidateChoice();
     syncUi();
     solve();
   });
   $('path').addEventListener('change', () => {
     state.path = $('path').value;
     state.tapKey = 'auto';
+    invalidateChoice();
     syncUi();
     solve();
   });
   $('pllTap').addEventListener('change', () => {
     state.tapKey = $('pllTap').value;
+    invalidateChoice();
     solve();
   });
-  $('evenOnly').addEventListener('change', solve);
-  $('adsCheck').addEventListener('change', solve);
+  $('evenOnly').addEventListener('change', () => {
+    invalidateChoice();
+    solve();
+  });
+  $('adsCheck').addEventListener('change', () => {
+    invalidateChoice();
+    solve();
+  });
 
   for (const id of ['src', 'ftarget', 'sysclk', 'ahbdiv', 'apbdiv', 'cvcoMin', 'cvcoMax']) {
     $(id).addEventListener('input', () => {
       if (id === 'ftarget') markCustomPresetIfNeeded();
+      updatePickedSummary();
+      invalidateChoice();
       clearTimeout(solveTimer);
       solveTimer = setTimeout(solve, 120);
     });
   }
-  $('solveBtn').addEventListener('click', solve);
-  $('copyBtn').addEventListener('click', copyConfig);
+
+  $('solveBtn').addEventListener('click', () => {
+    const ok = solve();
+    if (ok) {
+      setStep(3);
+    } else {
+      setStep(2);
+    }
+  });
+  if ($('backToPurposeBtn')) $('backToPurposeBtn').addEventListener('click', () => setStep(1));
+  if ($('backToBoardBtn')) $('backToBoardBtn').addEventListener('click', () => setStep(2));
+  if ($('backToChoicesBtn')) $('backToChoicesBtn').addEventListener('click', () => setStep(3));
+  if ($('copyBtn')) $('copyBtn').addEventListener('click', copyConfig);
   if ($('copyMainBtn')) $('copyMainBtn').addEventListener('click', copyConfig);
   $('csvBtn').addEventListener('click', exportCsv);
 }
