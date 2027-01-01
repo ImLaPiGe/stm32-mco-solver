@@ -306,7 +306,7 @@ button.big { height: 42px; padding: 0 18px; font-size: 14px; border-radius: 10px
   overflow-x: auto; border: 1px solid #c9dbec; border-radius: 12px;
   background: linear-gradient(180deg, #fbfdff, #eef5fb); padding: 10px 12px;
 }
-svg.tree { display: block; width: 100%; min-width: 1080px; height: auto; }
+svg.tree { display: block; width: 100%; min-width: 980px; height: auto; }
 .tree text { font-family: inherit; }
 .tree .lane-label { fill: #4f6f8f; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; }
 .tree .box { fill: #ffffff; stroke: #b9cde0; stroke-width: 1.2; transition: fill .15s, stroke .15s; }
@@ -339,6 +339,36 @@ svg.tree { display: block; width: 100%; min-width: 1080px; height: auto; }
 .tree .arrow { fill: #a8bdd2; }
 .tree .arrow.active { fill: var(--cube-blue); }
 .tree .arrow.off { opacity: .35; }
+
+/* CubeMX 风格时钟树（方框 + 梯形 mux + 正交连线） */
+.tree .cm-section { fill: #256a9f; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
+.tree .cm-box { fill: #ffffff; stroke: #8d99a6; stroke-width: 1.1; transition: fill .15s, stroke .15s; }
+.tree .cm-box.freq { fill: #eef7ff; stroke: #6fa8dc; }
+.tree .cm-box.vco { fill: #e6f4fb; stroke: #5ea7cb; }
+.tree .cm-box.pin { fill: #e3f2ff; stroke: #2f86d6; }
+.tree .cm-box.load-pass { fill: #e9f8f0; stroke: #5cb88c; }
+.tree .cm-box.load-warn { fill: #fff6e8; stroke: #d7a35a; }
+.tree .cm-mux { fill: #ffffff; stroke: #8d99a6; stroke-width: 1.15; transition: fill .15s, stroke .15s; }
+.tree .cm-group { fill: #f6faff; stroke: #9cc1e4; stroke-width: 1.2; }
+.tree .cmg.active .cm-box { fill: #e7f4ff; stroke: #157ad3; stroke-width: 1.5; }
+.tree .cmg.active .cm-box.freq { fill: #d3eaff; stroke: #157ad3; stroke-width: 1.6; }
+.tree .cmg.active .cm-box.vco { fill: #d8f0fb; stroke: #157ad3; stroke-width: 1.5; }
+.tree .cmg.active .cm-box.pin { fill: #c8e4ff; stroke: #0f6dc4; stroke-width: 1.7; }
+.tree .cmg.active .cm-mux { fill: #e7f4ff; stroke: #157ad3; stroke-width: 1.6; }
+.tree .cmg.active .cm-group { fill: #e7f4ff; stroke: #157ad3; stroke-width: 1.5; }
+.tree .cmg.off { opacity: .55; }
+.tree .cmg.off .cmg.off { opacity: 1; }
+.tree .cmg.off .cm-box, .tree .cmg.off .cm-mux { fill: #f7f8fa; stroke: #bec6cf; stroke-dasharray: 3 3; }
+.tree .cmg.off .cm-group { fill: #f8f9fb; stroke: #c4ccd4; stroke-dasharray: 3 3; }
+.tree .cm-title { fill: #4d5b68; font-size: 9.2px; }
+.tree .cm-value { fill: #17242f; font-size: 11.2px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tree .cm-sub { fill: #74818d; font-size: 8.2px; }
+.tree .cmg.active .cm-title { fill: #195f9e; }
+.tree .cmg.active .cm-value { fill: #0b4a8a; }
+.tree .cmg.active .cm-sub { fill: #2f74ad; }
+.tree .cm-line { fill: none; stroke: #8d99a6; stroke-width: 1.2; }
+.tree .cm-line.active { stroke: #157ad3; stroke-width: 1.8; }
+.tree .cm-line.off { stroke: #c2cad2; stroke-dasharray: 3 3; }
 
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
 table { width: 100%; border-collapse: collapse; font-size: 12.5px; }

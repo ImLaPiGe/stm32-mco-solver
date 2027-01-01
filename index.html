@@ -195,14 +195,14 @@
   <section class="panel wizard-step" data-step="5">
     <h2><span>它是怎么接的</span><span id="chainMeta" class="head-meta"></span></h2>
     <div class="tree-legend">
-      <span><i class="lg lg-on"></i>蓝色高亮 = 当前选中方案的 MCO 路径</span>
-      <span><i class="lg lg-pll"></i>浅蓝大框 = PLL 倍频分区</span>
-      <span><i class="lg lg-main"></i>上方一行 = CPU / 总线主频链</span>
+      <span><i class="lg lg-on"></i>蓝色高亮 = 当前选中方案（含 MCO 引脚 / PLL 抽头）</span>
+      <span><i class="lg lg-pll"></i>浅蓝框 = PLL 模块（PLL1 / PLL2）</span>
+      <span><i class="lg lg-main"></i>CubeMX 风格：输入源 → PLL → 系统时钟 → CPU / 总线，底部为 MCO 支路</span>
       <span class="tree-scroll-hint">手机上可左右滑动查看完整时钟树</span>
       <span>点“换个方案”或下方候选表可切换路径</span>
     </div>
     <div class="tree-wrap">
-      <svg id="clockTree" class="tree" viewBox="0 0 1240 380" role="img" aria-label="CubeMX 风格主时钟链与 MCO 支路时钟树"></svg>
+      <svg id="clockTree" class="tree" viewBox="0 0 1240 596" role="img" aria-label="CubeMX 风格时钟树与 MCO 支路"></svg>
     </div>
     <div class="hint" id="chainNote">PLL 输出抽头与 MCO 预分频均由求解器自动枚举优化；当前高亮的 MCO 引脚 / PLL 抽头就是自动选出的方案。</div>
   </section>
