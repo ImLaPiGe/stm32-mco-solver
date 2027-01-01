@@ -21,9 +21,11 @@
     <span class="wiz-sep"></span>
     <button type="button" class="wiz-tab" data-step="2"><span class="num">2</span><span class="lbl">确认板子</span></button>
     <span class="wiz-sep"></span>
-    <button type="button" class="wiz-tab" data-step="3"><span class="num">3</span><span class="lbl">选方案</span></button>
+    <button type="button" class="wiz-tab" data-step="3"><span class="num">3</span><span class="lbl">你的要求</span></button>
     <span class="wiz-sep"></span>
-    <button type="button" class="wiz-tab" data-step="4"><span class="num">4</span><span class="lbl">照接线</span></button>
+    <button type="button" class="wiz-tab" data-step="4"><span class="num">4</span><span class="lbl">选方案</span></button>
+    <span class="wiz-sep"></span>
+    <button type="button" class="wiz-tab" data-step="5"><span class="num">5</span><span class="lbl">照接线</span></button>
   </nav>
 
   <section class="panel wizard-step" data-step="1" id="stepPurpose">
@@ -35,7 +37,7 @@
         <button type="button" class="preset default active" data-preset="ads1230"><i class="preset-tag">默认推荐</i><b>ADS1230 称重传感器</b><span>4.9152 MHz · 10 SPS 最准</span></button>
         <button type="button" class="preset" data-preset="audio"><i class="preset-tag">默认推荐</i><b>音频 / 采样时钟</b><span>12.288 MHz · 常见音频主线</span></button>
         <button type="button" class="preset" data-preset="std8"><i class="preset-tag">默认推荐</i><b>普通外设 8 MHz</b><span>通用 MCU 外设时钟</span></button>
-        <button type="button" class="preset" data-preset="custom"><i class="preset-tag">默认推荐</i><b>自己填频率</b><span>在下一步直接填目标频率</span></button>
+        <button type="button" class="preset" data-preset="custom"><i class="preset-tag">默认推荐</i><b>自己填频率</b><span>在“你的要求”页直接填目标频率</span></button>
       </div>
       <div class="preset-note" id="presetNote">ADS1230 用 4.9152 MHz 主时钟时，10 SPS 采样率与 50/60 Hz 陷波最准确。</div>
     </div>
@@ -56,16 +58,11 @@
         <input id="src" type="number" value="12" step="0.0001" min="0.000001" inputmode="decimal">
         <small class="field-help">填晶振 / 外部时钟标称值；常见 8、12、25 MHz。</small>
       </div>
-      <div class="field">
-        <label for="ftarget">想让 MCO 输出多少 MHz？</label>
-        <input id="ftarget" type="number" value="4.9152" step="0.0001" min="0.000001" inputmode="decimal">
-        <small class="field-help" id="targetHelp">不确定就保留上一步用途预设填好的值。</small>
-      </div>
     </div>
 
     <div class="toolbar step-toolbar">
-      <button class="primary big" id="solveBtn" type="button">下一步：看看推荐方案 →</button>
-      <button id="backToPurposeBtn" type="button">← 上一步</button>
+      <button class="primary big" id="boardNextBtn" type="button">下一步：说说你的要求 →</button>
+      <button id="backToPurposeBtn" type="button">← 重选用途</button>
     </div>
     <div class="step-error" id="step2Error" hidden></div>
     <div class="hint" id="inputHint">经 PLL 时填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；求解器会自动选好前置分频、PLLM/PLLN/PLL 抽头和 MCO 分频。</div>
@@ -121,18 +118,53 @@
     </details>
   </section>
 
-  <section class="panel wizard-step" data-step="3" id="stepChoose">
-    <h2><span>3 · 选一个方案</span><span class="head-meta" id="step3Meta">按你的板子归纳成几种取舍</span></h2>
+  <section class="panel wizard-step" data-step="3" id="stepRequirement">
+    <h2><span>3 · 说说你的要求</span><span class="head-meta">填目标频率，选 CPU 主频</span></h2>
+    <div class="picked-summary" id="reqSummary">你的要求：MCO 输出 4.9152 MHz · CPU 主频不指定，尽量高</div>
+
+    <div class="grid req-grid">
+      <div class="req-card">
+        <div class="req-label">① MCO 想输出多少 MHz？</div>
+        <div class="field">
+          <label for="ftarget">MCO 输出目标（MHz）</label>
+          <input id="ftarget" type="number" value="4.9152" step="0.0001" min="0.000001" inputmode="decimal">
+          <small class="field-help" id="targetHelp">已经按前面的用途填好；要微调也可以直接改。</small>
+        </div>
+      </div>
+      <div class="req-card">
+        <div class="req-label">② CPU 主频有要求吗？</div>
+        <div class="req-choice-row" id="cpuModeRow" role="group" aria-label="CPU 主频要求">
+          <button type="button" class="req-choice active" data-cpu-mode="auto">不指定，尽量高</button>
+          <button type="button" class="req-choice" data-cpu-mode="target">指定主频</button>
+        </div>
+        <div class="field">
+          <label for="cpuTarget">想指定的 CPU 主频（MHz）</label>
+          <input id="cpuTarget" type="number" placeholder="例如 400" step="0.1" min="0" inputmode="decimal" disabled>
+          <small class="field-help" id="cpuLimitHint">这块芯片 CPU 最高 400 MHz；不指定时会自动尽量拉高，指定后优先找接近该主频的方案。</small>
+        </div>
+      </div>
+    </div>
+
+    <div class="toolbar step-toolbar">
+      <button class="primary big" id="solveBtn" type="button">下一步：看看方案 →</button>
+      <button id="backToBoardBtn" type="button">← 上一步</button>
+    </div>
+    <div class="step-error" id="step3Error" hidden></div>
+    <div class="hint">兜底规则：指定的 CPU 主频不会超过芯片上限；如果 MCO 精度和 CPU 主频不能同时满足，会优先挑两边误差都小的组合，并在方案卡里写明实际能到多少。</div>
+  </section>
+
+  <section class="panel wizard-step" data-step="4" id="stepChoose">
+    <h2><span>4 · 选一个方案</span><span class="head-meta" id="step3Meta">按你的板子归纳成几种取舍</span></h2>
     <p class="step-lead">不用看原始表格。下面每张卡是一种取舍，<strong>点一张就进入下一步</strong>，看它具体怎么接线、复制参数。拿不准就点第一张「推荐默认」。</p>
     <div class="nudge-cards" id="nudgeCards"></div>
     <div class="empty" id="step3Empty" hidden></div>
     <div class="step-actions">
-      <button id="backToBoardBtn" type="button">← 回去改芯片或时钟</button>
+      <button id="backToReqBtn" type="button">← 回去改要求</button>
     </div>
   </section>
 
-  <section class="panel wizard-step recommend-panel" data-step="4" id="stepResult">
-    <h2><span>4 · 照这个配置</span><span id="step4Meta" class="head-meta"></span></h2>
+  <section class="panel wizard-step recommend-panel" data-step="5" id="stepResult">
+    <h2><span>5 · 照这个配置</span><span id="step5Meta" class="head-meta"></span></h2>
     <div class="nudge-lead">
       <span class="default-pill" id="defaultPill">默认推荐</span>
       <span class="plain-why" id="plainWhy">正在计算…</span>
@@ -147,7 +179,7 @@
         <div class="metric"><span>频率误差</span><strong id="bestErr">—</strong></div>
         <div class="metric"><span>PLL 参考输入</span><strong id="bestRef">—</strong></div>
         <div class="metric"><span>VCO / 档位</span><strong id="bestVco">—</strong></div>
-        <div class="metric"><span>CPU 主频潜力</span><strong id="bestCpu">—</strong></div>
+        <div class="metric"><span id="bestCpuLabel">CPU 主频潜力</span><strong id="bestCpu">—</strong></div>
         <div class="metric"><span>占空比</span><strong id="bestDuty">—</strong></div>
       </div>
     </div>
@@ -161,20 +193,22 @@
     </div>
   </section>
 
-  <section class="panel wizard-step" data-step="4">
+  <section class="panel wizard-step" data-step="5">
     <h2><span>它是怎么接的</span><span id="chainMeta" class="head-meta"></span></h2>
     <div class="tree-legend">
-      <span><i class="lg lg-on"></i>高亮 = 当前选中方案的 MCO 路径</span>
-      <span><i class="lg lg-main"></i>灰蓝 = 仅展示的主时钟链</span>
-      <span>点上方“换个方案”或下方候选表可切换路径</span>
+      <span><i class="lg lg-on"></i>蓝色高亮 = 当前选中方案的 MCO 路径</span>
+      <span><i class="lg lg-pll"></i>浅蓝大框 = PLL 倍频分区</span>
+      <span><i class="lg lg-main"></i>上方一行 = CPU / 总线主频链</span>
+      <span class="tree-scroll-hint">手机上可左右滑动查看完整时钟树</span>
+      <span>点“换个方案”或下方候选表可切换路径</span>
     </div>
     <div class="tree-wrap">
-      <svg id="clockTree" class="tree" viewBox="0 0 1180 230" role="img" aria-label="主时钟链与 MCO 支路时钟树"></svg>
+      <svg id="clockTree" class="tree" viewBox="0 0 1240 380" role="img" aria-label="CubeMX 风格主时钟链与 MCO 支路时钟树"></svg>
     </div>
     <div class="hint" id="chainNote">PLL 输出抽头与 MCO 预分频均由求解器枚举；主时钟链不参与本次 MCO 求解。</div>
   </section>
 
-  <section class="panel fold-panel wizard-step" data-step="4">
+  <section class="panel fold-panel wizard-step" data-step="5">
     <details class="adv" id="expertBox">
       <summary>专家查看：全部候选方案（按频率精度档分类，相似分频组合自动折叠）</summary>
       <h2 class="details-title">候选方案 <span id="countText" class="head-meta"></span></h2>
@@ -192,11 +226,11 @@
         </table>
       </div>
       <div class="empty" id="emptyState" hidden></div>
-      <div class="hint">按频率精度档分类（精确匹配 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）；同一精度档内优先 CPU 主频潜力更高的方案，同类分频组合自动折叠为一行，点“展开其余”查看等价分频。点击任意一行会同步到上方方案；CSV 导出最多 200 条。</div>
+      <div class="hint">按频率精度档分类（精确匹配 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）；同一精度档内优先 CPU 主频潜力更高的方案（指定 CPU 主频时改按目标命中优先），同类分频组合自动折叠为一行，点“展开其余”查看等价分频。点击任意一行会同步到上方方案；CSV 导出最多 200 条。</div>
     </details>
   </section>
 
-  <section class="panel fold-panel wizard-step" data-step="4">
+  <section class="panel fold-panel wizard-step" data-step="5">
     <details class="adv" id="refBox">
       <summary>各系列约束与依据 <span id="profileConf" class="head-meta"></span></summary>
       <div class="proof" id="profileNote">—</div>
@@ -215,7 +249,7 @@
     </details>
   </section>
 
-  <section class="panel notes fold-panel wizard-step" data-step="4">
+  <section class="panel notes fold-panel wizard-step" data-step="5">
     <details class="adv" id="notesBox">
       <summary>建模说明与已知边界</summary>
       <div class="notes-body">
@@ -224,6 +258,8 @@
           <li><b>H5 / H7 抽头修正</b>：MCO1 的 PLL 源是 <b>PLL1Q</b>（Q 为 1–128），不是 PLLP；MCO2 可选 PLL1P 或 PLL2P。H7 的 PLL1P 必须为偶数 2–128（H723/H733 允许 1），PLL2P 不要求偶数；PLL 输出上限不再误用 VCO 上限（H743 按 480 MHz、H723/H7RS 按 550 MHz 档）。</li>
           <li><b>F1</b>：没有 DIVM/DIVN/DIVP，只有 PLL 输入 ÷1/÷2、倍频 ×2…×16；MCO 选 PLL 时固定再 ÷2，MCO 本身无预分频。</li>
           <li><b>路径分离</b>：选择“经 PLL”时只枚举 PLL 路径，选择“源直通”时只枚举直通；不会再在经 PLL 的结果里混入直通方案。</li>
+          <li><b>CPU 主频指定（第 3 步）</b>：指定 CPU 主频后，会优先挑 MCO 精度与 CPU 目标都接近的组合（先看两边综合档位，再看最差一边），并且严格不超过该芯片 CPU 上限；H5/H7 走 MCO2 时 CPU 可用独立 PLL1 配置，结果卡会写明实际能到的主频与偏差。源直通模式不建模 CPU 主频。</li>
+          <li><b>CubeMX 风格时钟树（第 5 步）</b>：上方一行展示 CPU / SYSCLK / HCLK / PCLK 主频链，下方浅蓝大框包住 PLLM → 参考 → PLLN → VCO → 抽头 → PLL 输出，后面接 MCO 分频、MCO 引脚与负载；蓝色高亮对应当前选中方案。</li>
           <li><b>新增系列</b>：U5（PLL1R 输出、MCO 分频 /1,/2,/4,/8,/16、VCO 128–544 MHz）、L5、C0（无 PLL，仅直通，MCO 分频 /1…/128）、G0B1/G0C1 双 MCO，以及 WB / WL 拆分（WB 仅 PLLRCLK，WL 可选 PLLRCLK / PLLPCLK / PLLQCLK）。</li>
           <li><b>未建模</b>：小数分频（fractional PLL）、PLLI2S / PLLSAI / PLL2 / PLL3 的完整系统时钟树、MCO 引脚复用与 GPIO 速度、具体封装的 AF 映射、VOS 电压档对 PLL 上限的影响。结果用于方案筛选，落地前请按对应型号 RM/DS 复核。</li>
         </ul>

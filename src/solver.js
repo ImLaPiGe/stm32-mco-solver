@@ -91,6 +91,7 @@ function pickBand(pll, ref, vco) {
 }
 
 const independentCpuCache = new Map();
+const independentCpuTargetCache = new Map();
 
 /** Highest CPU (SYSCLK) frequency reachable on PLL1 from srcF, independent of MCO PLL2 config. */
 function maxIndependentCpu(profile, srcF) {
@@ -123,6 +124,85 @@ function maxIndependentCpu(profile, srcF) {
     }
   }
   independentCpuCache.set(key, best);
+  return best;
+}
+
+/** CPU frequency closest to targetCpu reachable on the independent PLL1 (H5/H7 MCO2 on PLL2). */
+function nearestIndependentCpu(profile, srcF, targetCpu) {
+  if (!profile || !profile.pll || !profile.cpuTapKey || !Number.isFinite(srcF) || srcF <= 0) return null;
+  if (!Number.isFinite(profile.cpuMax) || profile.cpuMax <= 0 || !(targetCpu > 0)) return null;
+  const key = `${profile.id}|${srcF}|${targetCpu}`;
+  if (independentCpuTargetCache.has(key)) return independentCpuTargetCache.get(key);
+  const src = (profile.pins || []).flatMap((pn) => pn.pllSources || []).find((s) => s.key === profile.cpuTapKey);
+  let best = null;
+  if (src) {
+    const cap = Math.min(profile.cpuMax, src.outMax || profile.cpuMax);
+    const pll = profile.pll;
+    const preDivs = Array.isArray(pll.preDiv) && pll.preDiv.length ? pll.preDiv : [1];
+    const postDiv = src.postDiv || 1;
+    for (const preDiv of preDivs) {
+      const preOut = srcF / preDiv;
+      for (let m = pll.mMin; m <= pll.mMax; m++) {
+        const ref = preOut / m;
+        if (ref < pll.refMin - 1e-9 || ref > pll.refMax + 1e-9) continue;
+        for (let n = pll.nMin; n <= pll.nMax; n++) {
+          const vco = ref * n;
+          if (!pickBand(pll, ref, vco)) continue;
+          for (const pv of src.div || []) {
+            if (src.parityEven && pv % 2 === 1) continue;
+            const f = vco / pv / postDiv;
+            if (f > cap + 1e-9) continue;
+            if (best == null || Math.abs(f - targetCpu) < Math.abs(best.freq - targetCpu) - 1e-12) {
+              best = { freq: f, ppm: (f - targetCpu) / targetCpu * 1e6 };
+            }
+          }
+        }
+      }
+    }
+  }
+  independentCpuTargetCache.set(key, best);
+  return best;
+}
+
+/**
+ * Given a specific MCO candidate, find the CPU (SYSCLK) frequency closest to targetCpu
+ * that can be reached on the same PLL (or on independent PLL1 for H5/H7 MCO2 on PLL2).
+ * Returns { freq, ppm } or null when no legal CPU frequency is reachable.
+ */
+export function estimateCpuForTarget(profile, pin, cand, srcF, targetCpu) {
+  if (!profile || !cand || cand.direct) return null;
+  if (!Number.isFinite(profile.cpuMax) || profile.cpuMax <= 0 || !(targetCpu > 0)) return null;
+  const max = profile.cpuMax;
+  if (profile.cpuFromVco) {
+    if (cand.vco <= max + 1e-9) {
+      return { freq: cand.vco, ppm: (cand.vco - targetCpu) / targetCpu * 1e6 };
+    }
+    return null;
+  }
+  const cpuKey = profile.cpuTapKey || cand.tapKey;
+  if (profile.cpuTapKey && profile.cpuTapKey.startsWith('pll1') && !cand.tapKey.startsWith('pll1')) {
+    return nearestIndependentCpu(profile, Number(srcF), targetCpu);
+  }
+  if (cpuKey === cand.tapKey) {
+    if (cand.po <= max + 1e-9) {
+      return { freq: cand.po, ppm: (cand.po - targetCpu) / targetCpu * 1e6 };
+    }
+    return null;
+  }
+  // Another tap of the same PLL: keep the MCO VCO, pick the closest legal CPU divider on the CPU tap.
+  const allSources = (profile.pins || []).flatMap((pn) => pn.pllSources || []);
+  const src = allSources.find((s) => s.key === cpuKey);
+  if (!src) return null;
+  const postDiv = src.postDiv || 1;
+  let best = null;
+  for (const pv of src.div || []) {
+    if (src.parityEven && pv % 2 === 1) continue;
+    const f = cand.vco / pv / postDiv;
+    if (f > max + 1e-9) continue;
+    if (best == null || Math.abs(f - targetCpu) < Math.abs(best.freq - targetCpu) - 1e-12) {
+      best = { freq: f, ppm: (f - targetCpu) / targetCpu * 1e6 };
+    }
+  }
   return best;
 }
 
@@ -163,17 +243,37 @@ export function estimateCpuFreq(profile, pin, cand, srcF) {
   return best;
 }
 
-function compareCandidates(target) {
+function compareCandidates(target, cpuTarget = 0) {
   const tol = Math.max(1e-12, Math.abs(target) * 1e-12);
+  const wantCpu = Number.isFinite(cpuTarget) && cpuTarget > 0;
+  const cpuTierOf = (c) => (c.cpuTargetPpm == null ? ACCURACY_TIERS.length - 1 : accuracyTier(c.cpuTargetPpm));
   return (a, b) => {
     // 先按频率精度档分类（精确 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）。
     const ta = accuracyTier(a.ppm);
     const tb = accuracyTier(b.ppm);
-    if (ta !== tb) return ta - tb;
+    if (wantCpu) {
+      // 用户指定了 CPU 主频：同时衡量 MCO 精度与 CPU 主频接近程度。
+      // 先比两者“总偏差档位”，再比“最差的一项”，最后分别比 MCO 档、CPU 档与 CPU 误差。
+      const ca = cpuTierOf(a);
+      const cb = cpuTierOf(b);
+      const sumA = ta + ca;
+      const sumB = tb + cb;
+      if (sumA !== sumB) return sumA - sumB;
+      const worstA = Math.max(ta, ca);
+      const worstB = Math.max(tb, cb);
+      if (worstA !== worstB) return worstA - worstB;
+      if (ta !== tb) return ta - tb;
+      if (ca !== cb) return ca - cb;
+      const pa = a.cpuTargetPpm == null ? Infinity : Math.abs(a.cpuTargetPpm);
+      const pb = b.cpuTargetPpm == null ? Infinity : Math.abs(b.cpuTargetPpm);
+      if (Math.abs(pa - pb) > 1e-9) return pa - pb;
+    } else if (ta !== tb) {
+      return ta - tb;
+    }
     // 同一精度档内不要求接近得更完美：CPU 主频潜力更高的方案优先（null 排最后）。
-    const ca = a.cpuFreq == null ? -1 : a.cpuFreq;
-    const cb = b.cpuFreq == null ? -1 : b.cpuFreq;
-    if (Math.abs(ca - cb) > 1e-9) return cb - ca;
+    const ca0 = a.cpuFreq == null ? -1 : a.cpuFreq;
+    const cb0 = b.cpuFreq == null ? -1 : b.cpuFreq;
+    if (Math.abs(ca0 - cb0) > 1e-9) return cb0 - ca0;
     // CPU 相同再按误差更小、占空比、路径、参考输入、VCO、分频排序。
     if (Math.abs(a.err - b.err) > tol) return a.err - b.err;
     if (a.dutyOk !== b.dutyOk) return a.dutyOk ? -1 : 1;
@@ -200,6 +300,7 @@ function compareCandidates(target) {
  *   evenOnly    only allow 50% duty MCO prescalers (1 or even)
  *   tapKey      optional restrict to one pllSource key; 'auto' / undefined = all
  *   vcoOverride { lo, hi } optional custom VCO range (used by custom profile)
+ *   cpuTarget   optional desired CPU/SYSCLK frequency (MHz); 0/undefined = no requirement
  *   limit       max kept candidates (default 200)
  */
 export function solveCandidates(profile, options = {}) {
@@ -229,13 +330,19 @@ export function solveCandidates(profile, options = {}) {
   const list = [];
   let excluded = 0;
   let generated = 0;
-  const cmp = compareCandidates(target);
+  const cpuTarget = Number(options.cpuTarget) > 0 ? Number(options.cpuTarget) : 0;
+  const cmp = compareCandidates(target, cpuTarget);
 
   function pushCand(cand) {
     cand.err = Math.abs(cand.out - target);
     cand.ppm = (cand.out - target) / target * 1e6;
     cand.dutyOk = isEvenDuty(cand.k);
     cand.cpuFreq = estimateCpuFreq(profile, pin, cand, srcF);
+    if (cpuTarget > 0) {
+      const hit = estimateCpuForTarget(profile, pin, cand, srcF, cpuTarget);
+      cand.cpuTargetFreq = hit ? hit.freq : null;
+      cand.cpuTargetPpm = hit ? hit.ppm : null;
+    }
     generated++;
     if (list.length >= limit && cmp(cand, list[list.length - 1]) >= 0) return;
     let i = list.length;
@@ -344,7 +451,7 @@ export function solveCandidates(profile, options = {}) {
     }
   }
 
-  list.sort(compareCandidates(target));
+  list.sort(compareCandidates(target, cpuTarget));
   const t1 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
   return {
     candidates: list,

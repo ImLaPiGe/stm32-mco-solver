@@ -411,3 +411,43 @@ test('similar plan grouping folds equivalent divider combinations', () => {
   const keys = new Set(h7.res.candidates.map(similarGroupKey));
   assert.ok(keys.size < h7.res.candidates.length, 'expected some equivalent divider combinations to be folded');
 });
+
+test('cpuTarget prefers candidates that hit both MCO and CPU frequency goals without exceeding cpuMax', () => {
+  const h7 = solve('h743', 'MCO1', { path: 'pll', srcF: 12, target: 4.9152, cpuTarget: 408, limit: 200 });
+  assertAllValid(h7.res, h7.p, 'MCO1');
+  const best = h7.res.candidates[0];
+  assert.ok(best.cpuTargetFreq != null, 'expected CPU target estimate');
+  assert.ok(Math.abs(best.cpuTargetFreq - 408) < 1e-6, `expected CPU ~408, got ${best.cpuTargetFreq}`);
+  assert.ok(Math.abs(best.cpuTargetPpm) < 1, `expected CPU ppm near 0, got ${best.cpuTargetPpm}`);
+  assert.ok(Math.abs(best.ppm) <= 100, `expected MCO near tier, got ${best.ppm} ppm`);
+  for (const c of h7.res.candidates) {
+    if (c.cpuTargetFreq != null) assert.ok(c.cpuTargetFreq <= h7.p.cpuMax + 1e-9, `cpu ${c.cpuTargetFreq} > ${h7.p.cpuMax}`);
+  }
+
+  // H743 MCO2 using PLL2P leaves PLL1 independent, so 8 MHz exact + CPU 400 both hit.
+  const mco2 = solve('h743', 'MCO2', { path: 'pll', srcF: 12, target: 8, cpuTarget: 400, limit: 200 });
+  assertAllValid(mco2.res, mco2.p, 'MCO2');
+  const b2 = mco2.res.candidates[0];
+  assert.ok(Math.abs(b2.out - 8) < 1e-9, `expected 8 MHz, got ${b2.out}`);
+  assert.ok(Math.abs(b2.cpuTargetFreq - 400) < 1e-6, `expected CPU 400, got ${b2.cpuTargetFreq}`);
+  assert.ok(Math.abs(b2.cpuTargetPpm) < 1);
+
+  // F1 CPU comes from VCO; 8 MHz MCO forces VCO/CPU 16, so CPU 16 is the jointly exact point.
+  const f1 = solve('f103', 'MCO1', { path: 'pll', srcF: 8, target: 8, cpuTarget: 16, limit: 200 });
+  assertAllValid(f1.res, f1.p, 'MCO1');
+  assert.ok(f1.res.candidates[0].cpuTargetFreq != null);
+  assert.ok(Math.abs(f1.res.candidates[0].cpuTargetFreq - 16) < 1e-6, `F1 CPU target ${f1.res.candidates[0].cpuTargetFreq}`);
+  assert.ok(Math.abs(f1.res.candidates[0].cpuTargetPpm) < 1);
+  assert.ok(f1.res.candidates.every((c) => c.cpuTargetFreq == null || c.cpuTargetFreq <= 72 + 1e-9));
+
+  // When MCO exact and CPU target conflict, the exact-MCO candidate still reports the closest CPU value.
+  const conflict = solve('f103', 'MCO1', { path: 'pll', srcF: 8, target: 8, cpuTarget: 72, limit: 200 });
+  assertAllValid(conflict.res, conflict.p, 'MCO1');
+  assert.ok(Math.abs(conflict.res.candidates[0].out - 8) < 1e-9);
+  assert.ok(Math.abs(conflict.res.candidates[0].cpuTargetFreq - 16) < 1e-6);
+  assert.ok(conflict.res.candidates.some((c) => Math.abs(c.out - 36) < 1e-9 && Math.abs(c.cpuTargetFreq - 72) < 1e-6));
+
+  // Direct path never estimates CPU target.
+  const dr = solve('f4', 'MCO1', { path: 'direct', srcF: 8, target: 4, cpuTarget: 72 });
+  assert.ok(dr.res.candidates.every((c) => c.cpuTargetFreq == null && c.cpuTargetPpm == null));
+});
