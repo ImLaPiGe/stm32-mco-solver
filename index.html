@@ -65,15 +65,14 @@
       <button id="backToPurposeBtn" type="button">← 重选用途</button>
     </div>
     <div class="step-error" id="step2Error" hidden></div>
-    <div class="hint" id="inputHint">经 PLL 时填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；求解器会自动选好前置分频、PLLM/PLLN/PLL 抽头和 MCO 分频。</div>
+    <div class="hint" id="inputHint">经 PLL 时填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；求解器会自动选择最优 MCO 引脚、PLL、前置分频、PLLM/PLLN、PLL 抽头和 MCO 分频。</div>
 
     <details class="adv" id="advancedBox">
       <summary>高级选项（一般不用改：引脚 / 输出路径 / PLL 抽头 / 时钟树参数）</summary>
       <div class="grid adv-grid">
         <div class="field">
           <label for="pin">MCO 引脚</label>
-          <select id="pin"></select>
-        </div>
+          <select id="pin"></select>        </div>
         <div class="field">
           <label for="path">输出路径</label>
           <select id="path">
@@ -114,7 +113,7 @@
         </div>
       </div>
       <div class="cons" id="consBox"></div>
-      <div class="hint">这些选项通常保持默认即可。想改用 MCO2、源直通，或只接受 50% 占空比时再打开。</div>
+      <div class="hint">这些选项通常保持默认即可。默认“自动”会在全部 MCO 引脚和 PLL 抽头中自动选最优（例如 H743 可能自动改用 MCO2 + PLL2P 让 CPU 和 MCO 同时命中）；想固定 MCO1/MCO2、源直通，或只接受 50% 占空比时再打开。</div>
     </details>
   </section>
 
@@ -205,7 +204,7 @@
     <div class="tree-wrap">
       <svg id="clockTree" class="tree" viewBox="0 0 1240 380" role="img" aria-label="CubeMX 风格主时钟链与 MCO 支路时钟树"></svg>
     </div>
-    <div class="hint" id="chainNote">PLL 输出抽头与 MCO 预分频均由求解器枚举；主时钟链不参与本次 MCO 求解。</div>
+    <div class="hint" id="chainNote">PLL 输出抽头与 MCO 预分频均由求解器自动枚举优化；当前高亮的 MCO 引脚 / PLL 抽头就是自动选出的方案。</div>
   </section>
 
   <section class="panel fold-panel wizard-step" data-step="5">
@@ -226,7 +225,7 @@
         </table>
       </div>
       <div class="empty" id="emptyState" hidden></div>
-      <div class="hint">按频率精度档分类（精确匹配 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）；同一精度档内优先 CPU 主频潜力更高的方案（指定 CPU 主频时改按 MCO/CPU 平衡分排序，并保留 MCO 最准 / CPU 最准备选），同类分频组合自动折叠为一行，点“展开其余”查看等价分频。点击任意一行会同步到上方方案；CSV 导出约 200 条（含精选备选）。</div>
+      <div class="hint">按频率精度档分类（精确匹配 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）；自动模式会合并所有 MCO 引脚 / PLL 抽头，同一精度档内优先 CPU 主频潜力更高的方案（指定 CPU 主频时改按 MCO/CPU 平衡分排序，并保留 MCO 最准 / CPU 最准备选），同类分频组合自动折叠为一行，点“展开其余”查看等价分频。点击任意一行会同步到上方方案；CSV 导出约 200 条（含精选备选）。</div>
     </details>
   </section>
 
@@ -258,6 +257,7 @@
           <li><b>H5 / H7 抽头修正</b>：MCO1 的 PLL 源是 <b>PLL1Q</b>（Q 为 1–128），不是 PLLP；MCO2 可选 PLL1P 或 PLL2P。H7 的 PLL1P 必须为偶数 2–128（H723/H733 允许 1），PLL2P 不要求偶数；PLL 输出上限不再误用 VCO 上限（H743 按 480 MHz、H723/H7RS 按 550 MHz 档）。</li>
           <li><b>F1</b>：没有 DIVM/DIVN/DIVP，只有 PLL 输入 ÷1/÷2、倍频 ×2…×16；MCO 选 PLL 时固定再 ÷2，MCO 本身无预分频。</li>
           <li><b>路径分离</b>：选择“经 PLL”时只枚举 PLL 路径，选择“源直通”时只枚举直通；不会再在经 PLL 的结果里混入直通方案。</li>
+          <li><b>自动化（默认）</b>：求解器默认在所有 MCO 引脚（如 H743 的 MCO1 / MCO2）和全部合法 PLL 抽头中自动枚举、合并排序并选最优——对 H743 MCO1 4.9152 MHz / CPU 400 这类共用 PLL1 无法同时命中的组合，会自动改用 MCO2 + PLL2P（CPU 走独立 PLL1）同时命中；高级选项里也可以手动固定 MCO1 / MCO2 或指定抽头。</li>
           <li><b>CPU 主频指定（第 3 步）</b>：指定 CPU 主频后，CPU 主频权重高于 MCO（平方误差中 CPU 计 2 倍权重），但不会让 MCO 偏差超过 ±1.6% 去追 CPU（严格不超过该芯片 CPU 上限）；方案页默认展示最平衡方案，并额外给出“MCO 更准 / CPU 更准”两张备选卡。H5/H7 走 MCO2 时 CPU 可用独立 PLL1 配置，结果卡会写明实际能到的主频与偏差。源直通模式不建模 CPU 主频。</li>
           <li><b>CubeMX 风格时钟树（第 5 步）</b>：上方一行展示 CPU / SYSCLK / HCLK / PCLK 主频链，下方浅蓝大框包住 PLLM → 参考 → PLLN → VCO → 抽头 → PLL 输出，后面接 MCO 分频、MCO 引脚与负载；蓝色高亮对应当前选中方案。</li>
           <li><b>新增系列</b>：U5（PLL1R 输出、MCO 分频 /1,/2,/4,/8,/16、VCO 128–544 MHz）、L5、C0（无 PLL，仅直通，MCO 分频 /1…/128）、G0B1/G0C1 双 MCO，以及 WB / WL 拆分（WB 仅 PLLRCLK，WL 可选 PLLRCLK / PLLPCLK / PLLQCLK）。</li>

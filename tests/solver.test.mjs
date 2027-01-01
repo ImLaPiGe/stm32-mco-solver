@@ -473,3 +473,44 @@ test('cpuTarget weights CPU higher while squaring errors and keeping MCO within 
   assert.ok(Math.abs(exactCpu.cpuTargetPpm) < 0.05 && Math.abs(exactCpu.cpuTargetFreq - 400) < 1e-6);
   assert.ok(Math.abs(exactCpu.ppm) > Math.abs(best.ppm), 'exact CPU trade-off should have worse MCO error than balanced default');
 });
+
+test('allPins auto mode selects the best MCO pin and PLL tap across the whole profile', () => {
+  // H743 MCO1 alone shares PLL1 with CPU, but auto mode can use MCO2 + PLL2P while CPU stays on PLL1:
+  // 4.9152 MHz and CPU 400 MHz are both hit exactly.
+  const auto = solve('h743', 'MCO1', { path: 'pll', srcF: 12, target: 4.9152, cpuTarget: 400, allPins: true, limit: 200 });
+  const top = auto.res.candidates[0];
+  assert.equal(top.pinId, 'MCO2');
+  assert.equal(top.tapKey, 'pll2p');
+  assert.ok(Math.abs(top.out - 4.9152) < 1e-9, `auto top out ${top.out}`);
+  assert.ok(Math.abs(top.cpuTargetFreq - 400) < 1e-6, `auto top CPU ${top.cpuTargetFreq}`);
+  assert.ok(Math.abs(top.ppm) < 0.05 && Math.abs(top.cpuTargetPpm) < 0.05);
+  // Merged list candidates are all valid for their own pin, and only one global flag is set.
+  const pinIds = new Set(auto.res.candidates.map((c) => c.pinId));
+  assert.ok(pinIds.has('MCO1') && pinIds.has('MCO2'), 'auto list should retain best candidate of each pin');
+  assert.equal(auto.res.candidates.filter((c) => c.isPinBest).length, 2);
+  for (const c of auto.res.candidates) {
+    const v = validateCandidate(auto.p, c.pinId, c);
+    assert.equal(v.ok, true, `${c.pinId} invalid: ${v.reasons.join('; ')}`);
+  }
+  const singleGen = solve('h743', 'MCO2', { path: 'pll', srcF: 12, target: 4.9152, cpuTarget: 400, limit: 200 }).res.stats.generated;
+  assert.ok(auto.res.stats.generated > singleGen, 'allPins should enumerate both pins');
+  assert.equal(auto.res.candidates.filter((c) => c.isBestMco).length, 1);
+  assert.equal(auto.res.candidates.filter((c) => c.isBestCpu).length, 1);
+
+  // Fixed MCO1 still stays on MCO1 and reports the balanced non-exact trade-off.
+  const fixed = solve('h743', 'MCO1', { path: 'pll', srcF: 12, target: 4.9152, cpuTarget: 400, limit: 200 });
+  assert.ok(fixed.res.candidates.every((c) => c.pinId === 'MCO1'));
+  assert.ok(Math.abs(fixed.res.candidates[0].out - 4.933333333) < 1e-6);
+
+  // Without CPU target, auto mode still prefers the pin/PLL with better CPU potential: MCO2 exact + CPU 418.
+  const autoBest = solve('h743', 'MCO1', { path: 'pll', srcF: 12, target: 4.9152, allPins: true, limit: 200 });
+  const nb = autoBest.res.candidates[0];
+  assert.equal(nb.pinId, 'MCO2');
+  assert.equal(nb.tapKey, 'pll2p');
+  assert.ok(Math.abs(nb.out - 4.9152) < 1e-9);
+  assert.ok(Math.abs(nb.cpuFreq - 418) < 1e-6, `auto default CPU ${nb.cpuFreq}`);
+
+  // Single-pin profiles behave exactly as before.
+  const f1 = solve('f103', 'MCO1', { path: 'pll', srcF: 8, target: 8, allPins: true, limit: 50 });
+  assert.ok(f1.res.candidates.every((c) => c.pinId === 'MCO1'));
+});

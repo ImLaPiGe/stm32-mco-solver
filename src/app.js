@@ -17,7 +17,7 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   profileId: 'h743',
-  pinId: 'MCO1',
+  pinId: 'auto',
   path: 'pll',
   tapKey: 'auto',
   result: null,
@@ -105,7 +105,7 @@ function init() {
   }
   mcuSel.value = state.profileId;
 
-  fillPins('MCO1');
+  fillPins('auto');
   renderLibrary();
   bindWizard();
   bindEvents();
@@ -265,17 +265,38 @@ function markCustomPresetIfNeeded() {
   }
 }
 
+function pinAutoMode(p = findProfile($('mcu').value)) {
+  return !!(p && p.pins && p.pins.length > 1 && $('pin') && $('pin').value === 'auto');
+}
+
+function pinOfCandidate(p, cand, fallback) {
+  if (p && cand && cand.pinId) {
+    const found = p.pins.find((x) => x.id === cand.pinId);
+    if (found) return found;
+  }
+  return fallback || (p ? p.pins[0] : null);
+}
+
 function fillPins(preferredId) {
   const p = findProfile($('mcu').value);
   const pinSel = $('pin');
   pinSel.textContent = '';
+  const multi = p.pins.length > 1;
+  if (multi) {
+    const opt = document.createElement('option');
+    opt.value = 'auto';
+    opt.textContent = '自动（在所有 MCO 引脚 / PLL 抽头中选最优）';
+    pinSel.appendChild(opt);
+  }
   for (const pin of p.pins) {
     const opt = document.createElement('option');
     opt.value = pin.id;
     opt.textContent = pin.label;
     pinSel.appendChild(opt);
   }
-  if (preferredId && p.pins.some((x) => x.id === preferredId)) pinSel.value = preferredId;
+  if (preferredId === 'auto' && multi) pinSel.value = 'auto';
+  else if (preferredId && p.pins.some((x) => x.id === preferredId)) pinSel.value = preferredId;
+  else pinSel.value = multi ? 'auto' : p.pins[0].id;
   state.pinId = pinSel.value;
 }
 
@@ -315,10 +336,17 @@ function syncUi() {
 
 function updateTapOptions() {
   const p = findProfile($('mcu').value);
-  const pin = findPin(p, $('pin').value);
-  state.pin = pin;
   const tapField = $('tapField');
   const tapSel = $('pllTap');
+  if (pinAutoMode(p)) {
+    state.pin = p.pins[0];
+    state.tapKey = 'auto';
+    tapField.hidden = true;
+    tapSel.textContent = '';
+    return;
+  }
+  const pin = findPin(p, $('pin').value);
+  state.pin = pin;
   const sources = pin && pin.pllSources ? pin.pllSources : [];
   const show = p.pll && currentPath() === 'pll' && sources.length > 1;
   tapField.hidden = !show;
@@ -345,11 +373,12 @@ function updateTapOptions() {
 
 function renderCons() {
   const p = findProfile($('mcu').value);
-  const pin = findPin(p, $('pin').value);
+  const autoPin = pinAutoMode(p);
+  const pin = autoPin ? p.pins[0] : findPin(p, $('pin').value);
   const box = $('consBox');
   box.textContent = '';
   const items = [];
-  items.push(['MCO', p.pins.map((x) => x.id).join(' / ')]);
+  items.push(['MCO', p.pins.map((x) => x.id).join(' / ') + (autoPin ? '（自动选择）' : '')]);
   if (p.pll) {
     const pre = p.pll.preDiv && p.pll.preDiv.length > 1 ? `÷${p.pll.preDiv.join('/')}` : '无';
     items.push(['前置分频', pre]);
@@ -357,15 +386,19 @@ function renderCons() {
     items.push(['PLLM', p.pll.mMin === p.pll.mMax ? String(p.pll.mMin) : `${p.pll.mMin}–${p.pll.mMax}`]);
     items.push(['PLLN', `${p.pll.nMin}–${p.pll.nMax}`]);
     items.push(['VCO', p.pll.bands.map((b) => `${b.name} ${b.lo}–${b.hi}`).join(' / ')]);
-    items.push(['本引脚 PLL 抽头', pin.pllSources.map((s) => {
-      const par = s.parityEven ? ' 偶' : '';
-      return `${s.label} ÷${divSummary(s.div)}${par} ≤${s.outMax}`;
-    }).join('；')]);
+    items.push([autoPin ? 'PLL 抽头（自动）' : '本引脚 PLL 抽头', autoPin
+      ? '在所有引脚的全部合法 PLL 抽头中选最优'
+      : pin.pllSources.map((s) => {
+        const par = s.parityEven ? ' 偶' : '';
+        return `${s.label} ÷${divSummary(s.div)}${par} ≤${s.outMax}`;
+      }).join('；')]);
   } else {
     items.push(['PLL', '无（仅直通）']);
   }
-  items.push([`${pin.id} 分频`, divSummary(pin.div)]);
-  items.push(['MCO ≤', `${pin.maxOut} MHz`]);
+  items.push([autoPin ? 'MCO 分频' : `${pin.id} 分频`, autoPin
+    ? p.pins.map((x) => `${x.id}: ${divSummary(x.div)}`).join('；')
+    : divSummary(pin.div)]);
+  items.push(['MCO ≤', `${[...new Set(p.pins.map((x) => x.maxOut))].join(' / ')} MHz`]);
   if (p.cpuMax) items.push(['CPU 主频上限', `${p.cpuMax} MHz`]);
   for (const [k, v] of items) {
     const span = document.createElement('span');
@@ -457,7 +490,8 @@ function readInputs() {
 
 function solve() {
   const p = findProfile($('mcu').value);
-  const pin = findPin(p, $('pin').value);
+  const autoPin = pinAutoMode(p);
+  const pin = autoPin ? p.pins[0] : findPin(p, $('pin').value);
   state.profile = p;
   state.pin = pin;
   state.choiceConfirmed = false;
@@ -492,10 +526,11 @@ function solve() {
   const vcoOverride = p.id === 'custom' && inp.cvcoMin > 0 && inp.cvcoMax > inp.cvcoMin
     ? { lo: inp.cvcoMin, hi: inp.cvcoMax }
     : null;
-  const tapKey = $('tapField').hidden ? 'auto' : ($('pllTap').value || 'auto');
+  const tapKey = autoPin || $('tapField').hidden ? 'auto' : ($('pllTap').value || 'auto');
 
   const res = solveCandidates(p, {
     pinId: pin.id,
+    allPins: autoPin,
     path: currentPath(),
     srcF: inp.srcF,
     target: inp.target,
@@ -567,7 +602,7 @@ function accuracyPlain(ppm) {
 function plainWhy(b, p) {
   if (b.direct) {
     const extra = cpuTargetActive() ? ' 源直通模式没有计算 CPU 主频，指定主频时建议改用“经 PLL”。' : '';
-    return `${accuracyPlain(b.ppm)}：不经过 PLL，把输入时钟直接 ÷${divText(b.k)}，得到 ${formatFreq(b.out, 6)} MHz。${extra}`;
+    return `${accuracyPlain(b.ppm)}：不经过 PLL，把输入时钟直接 ÷${divText(b.k)}，从 ${b.pinId || 'MCO'} 得到 ${formatFreq(b.out, 6)} MHz。${extra}`;
   }
   const pre = b.preDiv !== 1 ? `先把输入 ÷${b.preDiv}，再` : '';
   let cpu;
@@ -581,7 +616,8 @@ function plainWhy(b, p) {
         (p && p.cpuMax ? `（芯片上限 ${p.cpuMax} MHz，不会超频）` : '') + '。'
       : 'CPU 主频潜力暂无可用的估算上限。';
   }
-  return `${accuracyPlain(b.ppm)}：${pre}把 PLL 调到 VCO ${formatFreq(b.vco, 3)} MHz，经 ${b.tapLabel} ÷${divText(b.p)} 得到 ${formatFreq(b.po, 4)} MHz，再 ÷${divText(b.k)} 输出 ${formatFreq(b.out, 6)} MHz。${cpu}`;
+  const outPin = b.pinId ? `从 ${b.pinId} 输出 ` : '输出 ';
+  return `${accuracyPlain(b.ppm)}：${pre}把 PLL 调到 VCO ${formatFreq(b.vco, 3)} MHz，经 ${b.tapLabel} ÷${divText(b.p)} 得到 ${formatFreq(b.po, 4)} MHz，再 ÷${divText(b.k)} ${outPin}${formatFreq(b.out, 6)} MHz。${cpu}`;
 }
 
 const NUDGE_ROLES = {
@@ -644,6 +680,17 @@ function renderNudgeCards(p, pin, candidates) {
       if (candidates[i].isBestCpu && !usedKeys.has(tradeKey(candidates[i]))) { bestCpu = i; break; }
     }
     addPick(bestCpu, ['CPU 更准', '优先贴近你指定的 CPU 主频，MCO 误差可能变大']);
+    // 自动选了另一个引脚时，给出“固定用其他 MCO 引脚”的最优方案作对比。
+    const defaultPin = candidates[0].pinId;
+    let altPin = -1;
+    for (let i = 1; i < candidates.length; i++) {
+      if (candidates[i].isPinBest && candidates[i].pinId && candidates[i].pinId !== defaultPin &&
+        !usedKeys.has(tradeKey(candidates[i]))) { altPin = i; break; }
+    }
+    if (altPin >= 0) {
+      const alt = candidates[altPin];
+      addPick(altPin, [`换 ${alt.pinId}`, `自动选择下固定 ${alt.pinId}（${alt.direct ? '源直通' : alt.tapLabel}）时的最优取舍`]);
+    }
     // 不足 3 张时按平衡排序补齐不同取舍。
     for (let i = 0; i < candidates.length && picks.length < 3; i++) {
       const tier = accuracyTierInfo(candidates[i].ppm);
@@ -663,7 +710,13 @@ function renderNudgeCards(p, pin, candidates) {
   for (const idx of picks) {
     const c = candidates[idx];
     const tier = accuracyTierInfo(c.ppm);
-    const role = (targetOn ? roleByIdx.get(idx) : NUDGE_ROLES[tier.id]) || [tier.label, tier.desc];
+    let role = (targetOn ? roleByIdx.get(idx) : NUDGE_ROLES[tier.id]) || [tier.label, tier.desc];
+    if (!targetOn && tier.id === 'usable') {
+      const baseCpu = candidates[0] && candidates[0].cpuFreq != null ? candidates[0].cpuFreq : -1;
+      if (c.cpuFreq == null || c.cpuFreq <= baseCpu + 1e-6) {
+        role = ['可用近似', '误差 ≤ ±0.1%，CPU 主频与默认方案相同'];
+      }
+    }
     const isFar = tier.id === 'far';
     const isDefault = idx === 0 && !isFar;
     const active = idx === state.selectedIndex && state.choiceConfirmed;
@@ -681,7 +734,8 @@ function renderNudgeCards(p, pin, candidates) {
       : (c.cpuFreq != null
         ? `CPU ${formatFreq(c.cpuFreq, 1)} MHz${p && p.cpuMax ? ` / 上限 ${p.cpuMax} MHz` : ''}`
         : 'CPU 潜力 —');
-    let extra = `占空比 ${dutyText(c.k)}`;
+    const pinPart = c.pinId ? `${c.pinId} · ${c.direct ? '源直通' : c.tapLabel} · ` : '';
+    let extra = `${pinPart}占空比 ${dutyText(c.k)}`;
     if ($('adsCheck') && $('adsCheck').checked) {
       const a = checkAds1230(c.out);
       extra += a.pass ? ' · ADS1230 ✓' : ' · ADS1230 超 ±1Hz';
@@ -716,13 +770,14 @@ function updateNudgeSelection() {
 }
 
 function renderBest(p, pin, b, target) {
+  const cpin = pinOfCandidate(p, b, pin);
   const tier = accuracyTierInfo(b.ppm);
   const isDefault = state.selectedIndex === 0;
   if ($('step5Meta')) {
     const cpuReq = cpuTargetActive()
       ? ` · CPU 要求 ${formatFreq(state.cpuTarget, 3)} MHz`
       : '';
-    $('step5Meta').textContent = `${p.group} · 输入 ${formatFreq(state.srcF, 4)} MHz · MCO 目标 ${formatFreq(state.target, 4)} MHz${cpuReq}`;
+    $('step5Meta').textContent = `${p.group}${b.pinId ? ` · ${b.pinId}` : ''} · 输入 ${formatFreq(state.srcF, 4)} MHz · MCO 目标 ${formatFreq(state.target, 4)} MHz${cpuReq}`;
   }
   if ($('defaultPill')) {
     $('defaultPill').textContent = isDefault
@@ -732,11 +787,16 @@ function renderBest(p, pin, b, target) {
   if ($('plainWhy')) $('plainWhy').textContent = plainWhy(b, p);
   if ($('copyMainBtn')) $('copyMainBtn').textContent = isDefault ? '采用推荐配置 · 复制' : '采用当前方案 · 复制';
   if ($('actionNote')) {
+    const autoNote = pinAutoMode(p) && b.pinId
+      ? `已自动在所有 MCO 引脚 / PLL 抽头中选最优，当前用 ${b.pinId}${b.direct ? ' 源直通' : ` 的 ${b.tapLabel}`}；`
+      : '';
     $('actionNote').textContent = isDefault
-      ? (cpuTargetActive()
+      ? autoNote + (cpuTargetActive()
         ? '默认按 CPU 主频更高权重挑选两边最平衡的方案；想更保 MCO 或更贴近 CPU，可回上一步换卡。'
         : '默认推荐已选好；复制后可直接按参数配置 RCC / MCO 寄存器。')
-      : '当前选的是替代方案；复制按钮会复制这一组参数。';
+      : autoNote
+        ? autoNote + '当前选的是替代方案；复制按钮会复制这一组参数。'
+        : '当前选的是替代方案；复制按钮会复制这一组参数。';
   }
   $('bestOut').innerHTML = `${formatFreq(b.out, 6)}<span class="u">MHz</span>`;
   if (b.direct) {
@@ -772,9 +832,10 @@ function renderBest(p, pin, b, target) {
     : [`CPU 主频潜力${p.cpuMax ? `（≤${p.cpuMax}）` : ''}`,
       b.cpuFreq != null ? `${formatFreq(b.cpuFreq, 3)} MHz` : '—'];
   const chips = b.direct
-    ? [['匹配档位', accuracyTierInfo(b.ppm).label], ['路径', '源直通'], ['输入源', `${formatFreq(state.srcF, 4)} MHz`], ['MCO 分频', `÷${divText(b.k)}`], ['输出', `${formatFreq(b.out, 6)} MHz`], ...(cpuTargetActive() ? [cpuChip] : [])]
+    ? [['匹配档位', accuracyTierInfo(b.ppm).label], ['MCO 引脚', b.pinId || cpin.id], ['路径', '源直通'], ['输入源', `${formatFreq(state.srcF, 4)} MHz`], ['MCO 分频', `÷${divText(b.k)}`], ['输出', `${formatFreq(b.out, 6)} MHz`], ...(cpuTargetActive() ? [cpuChip] : [])]
     : [
       ['匹配档位', accuracyTierInfo(b.ppm).label],
+      ['MCO 引脚', b.pinId || cpin.id],
       ['路径', '经 PLL'],
       ['PLL 抽头', b.tapLabel],
       ['前置分频', b.preDiv === 1 ? '无' : `÷${b.preDiv}`],
@@ -871,7 +932,7 @@ function makeRow(cand, idx, target) {
     if (ci === 1) {
       const b = document.createElement('span');
       b.className = 'badge ' + (cand.direct ? 'direct' : 'pll');
-      b.textContent = cand.direct ? '源直通' : cand.tapLabel;
+      b.textContent = cand.direct ? '源直通' : `${cand.pinId ? cand.pinId + ' · ' : ''}${cand.tapLabel}`;
       td.appendChild(b);
     } else if (ci === 14) {
       td.textContent = text;
@@ -950,7 +1011,7 @@ function renderTable(p, pin, candidates, target, limit) {
     const title = document.createElement('span');
     title.className = 'group-title';
     const cpuText = rep.direct || rep.cpuFreq == null ? 'CPU —' : `CPU ${formatFreq(rep.cpuFreq, 3)} MHz`;
-    title.textContent = `${tier.label}（${tier.desc}）· ${formatFreq(rep.out, 6)} MHz（${signed(rep.ppm, 1)} ppm）· ${cpuText} · ${rep.direct ? '源直通' : rep.tapLabel} · ${g.items.length} 个类似方案`;
+    title.textContent = `${tier.label}（${tier.desc}）· ${formatFreq(rep.out, 6)} MHz（${signed(rep.ppm, 1)} ppm）· ${cpuText} · ${rep.pinId ? rep.pinId + ' · ' : ''}${rep.direct ? '源直通' : rep.tapLabel} · ${g.items.length} 个类似方案`;
     td.appendChild(title);
     if (g.items.length > 1) {
       const btn = document.createElement('button');
@@ -1003,8 +1064,9 @@ function selectRow(idx) {
   }
   const inp = readInputs();
   const cand = res.candidates[idx];
-  if (state.profile && state.pin) renderBest(state.profile, state.pin, cand, inp.target);
-  renderChain(cand, state.profile, state.pin, inp);
+  const cpin = pinOfCandidate(state.profile, cand, state.pin);
+  if (state.profile && cpin) renderBest(state.profile, cpin, cand, inp.target);
+  renderChain(cand, state.profile, cpin, inp);
   updateNudgeSelection();
 }
 
@@ -1112,6 +1174,7 @@ function cpuChainSub(cand, p) {
 function renderChain(cand, p, pin, inp) {
   p = p || state.profile || findProfile($('mcu').value);
   pin = pin || state.pin || findPin(p, $('pin').value);
+  if (cand && cand.pinId) pin = pinOfCandidate(p, cand, pin);
   inp = inp || readInputs();
   const svg = $('clockTree');
   if (!svg) return;
@@ -1123,7 +1186,7 @@ function renderChain(cand, p, pin, inp) {
   const parts = [];
 
   /* ① 系统主频链（CPU / 总线时钟，CubeMX 风格顶部一行） */
-  parts.push('<text class="lane-label" x="22" y="22">① 系统主频链（CPU 与总线时钟，和下面的 MCO 共用时钟源）</text>');
+  parts.push('<text class="lane-label" x="22" y="22">① 系统主频链（CPU 与总线时钟；MCO2 走 PLL2 时 CPU 可独立走 PLL1）</text>');
   const cpuVal = cpuChainValue(cand, p, inp);
   const top = [
     { label: 'CPU 主频 · SYSCLK', value: cpuVal, sub: cpuChainSub(cand, p), cls: 'main' },
@@ -1235,13 +1298,13 @@ function selectedCandidate() {
 
 function configText() {
   const p = state.profile || findProfile($('mcu').value);
-  const pin = state.pin || findPin(p, $('pin').value);
   const c = selectedCandidate();
   if (!c) return '';
+  const pin = pinOfCandidate(p, c, state.pin || findPin(p, $('pin').value));
   const lines = [
     'STM32 MCO Solver 配置',
     `系列: ${p.group} / ${p.label}`,
-    `MCO 引脚: ${pin.id}`,
+    `MCO 引脚: ${pin.id}${pinAutoMode(p) ? '（自动优化选择）' : ''}`,
     `路径: ${c.direct ? '源直通' : '经 PLL'}`,
     `输入源频率: ${formatFreq(state.srcF, 6)} MHz`,
     `目标频率: ${formatFreq(state.target, 6)} MHz`,
@@ -1321,7 +1384,7 @@ function exportCsv() {
   const lines = [header.join(',')];
   for (const c of res.candidates) {
     lines.push([
-      p.id, pin.id, c.direct ? 'direct' : 'pll', c.direct ? '' : c.preDiv, c.direct ? '' : c.m,
+      p.id, c.pinId || pin.id, c.direct ? 'direct' : 'pll', c.direct ? '' : c.preDiv, c.direct ? '' : c.m,
       c.direct ? '' : c.ref.toFixed(6), c.direct ? '' : c.band, c.direct ? '' : c.n,
       c.direct ? '' : c.vco.toFixed(6),
       c.direct || c.cpuFreq == null ? '' : c.cpuFreq.toFixed(6),
@@ -1338,7 +1401,7 @@ function exportCsv() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `mco-${p.id}-${pin.id}-${formatFreq(state.target, 4)}MHz.csv`;
+  a.download = `mco-${p.id}-${pinAutoMode(p) ? 'auto' : pin.id}-${formatFreq(state.target, 4)}MHz.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();

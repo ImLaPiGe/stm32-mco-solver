@@ -91,7 +91,8 @@ CMSIS 头文件示例：`STMicroelectronics/cmsis-device-g0` 的 `Include/stm32g
 - 直通与 PLL 路径不混排；`evenOnly` 过滤奇数 MCO 分频；自定义 VCO 范围生效；ADS1230 4.9152 MHz 校验。
 - 所有内置 profile 在每个引脚、PLL 路径下返回的候选均通过 `validateCandidate`。
 - CPU 主频潜力排序：同一精度档内按 CPU 潜力降序、同 CPU 再按误差升序；各 profile 结果不超过 `cpuMax`；H743/H5 的 MCO1（PLL1Q）共享 VCO 的 CPU 抽头计算、H5/H7 的 MCO2（PLL2P）独立 PLL1 上限、L4 多档 MCO 分频选最高 CPU、U5/F1/自定义/直通边界。
-- 频率精度分类与相似方案折叠：`ACCURACY_TIERS` 边界（0.01/0.06/100/1000/16000 ppm）；H743 MCO1 同时存在精确/高精度近似/可用近似档；同档内 CPU 优先于更小 ppm；等价 P/K 分频组合生成相同 `similarGroupKey`，奇数占空比/不同 CPU/不同输出不会误合并。
+- 自动跨引脚优化：`solveCandidatesAllPins` 在 H743 自动模式下对 4.9152 MHz / CPU 400 MHz 选中 `MCO2 + PLL2P` 且双精确命中，列表同时保留 MCO1 最优；手动固定 MCO1 时仍按同一平衡公式返回 4.933333 MHz + CPU 399.6 MHz；单引脚 F103 不受影响。
+- 精度档边界与相似方案折叠：`ACCURACY_TIERS` 边界（0.01/0.06/100/1000/16000 ppm）；H743 MCO1 同时存在精确/高精度近似/可用近似档；同档内 CPU 优先于更小 ppm；等价 P/K 分频组合生成相同 `similarGroupKey`，奇数占空比/不同 CPU/不同输出/不同引脚不会误合并。
 
 ## 5. CPU 主频排序与频率精度分类（2027-01-01 新增）
 
@@ -137,7 +138,8 @@ CPU 主频潜力 `cpuFreq` 的取值规则（`src/profiles.js` 的 `CPU_INFO` + 
 1. **第 1 步 · 选用途（明智默认值）**：常见用途预设（ADS1230 4.9152 MHz、音频 12.288 MHz、通用 8 MHz、自定义）做成大卡片，点一下填好目标频率和校验条件并自动进入第 2 步；ADS1230 标记为默认推荐。
 2. **第 2 步 · 确认板子（合理默认）**：只保留芯片与输入源频率，默认 H743 / 12 MHz 已填好，通常直接点“下一步：说说你的要求”；高级选项（引脚 / 路径 / PLL 抽头 / 50% 占空比 / 时钟树参数 / 自定义 VCO）折叠在本步。输入不合法时留在本步并显示原因。
 3. **第 3 步 · 你的要求（新增需求页）**：填写 MCO 目标频率；CPU 主频选择“不指定，尽量高”（默认）或“指定主频”，指定时输入 MHz 并校验不超过 `cpuMax`、自定义档无内置上限时给出提示。顶部摘要实时显示“MCO 输出 X MHz · CPU 主频指定 Y MHz / 不指定”。求解器支持 `cpuTarget`：给每个候选用 `estimateCpuForTarget` 估算同 VCO 其他抽头或独立 PLL1 下最接近目标的 CPU 主频，按 `MCO_ppm² + 2 × CPU_ppm²` 排序（CPU 权重更高、平方误差平衡，且 MCO 偏差超过 ±1.6% 的候选不参与平衡）；H743 MCO1 4.9152 MHz / CPU 400 MHz 默认选 4.933333 MHz（+3689.2 ppm）+ CPU 399.6 MHz（-1000 ppm），而不是精确 MCO 但 CPU 仅 307.2 MHz，或精确 CPU 但 MCO +4693.9 ppm；枚举时额外记录全量候选里 MCO 最准与 CPU 最准的两个极端取舍并保留进候选列表，方案页默认展示最平衡方案，另给“MCO 更准 / CPU 更准”两张备选卡。
-4. **第 4 步 · 选一个方案（结构化取舍与映射反馈）**：不先展示原始表格，只摆最多 3 张取舍卡（推荐默认 / 各精度档代表），每张卡写清输出频率、误差档位、CPU 主频（指定主频时显示命中/偏差）、占空比与 ADS1230 校验；**点任意一张卡就进入第 5 步**。若只有偏差较大的方案，会提示回去改要求。
+4. **第 4 步 · 选一个方案（结构化取舍与映射反馈）**：不先展示原始表格，只摆最多 3 张取舍卡（推荐默认 / 各精度档代表 / 指定主频时 MCO 更准与 CPU 更准 / 自动模式下的换引脚备选），每张卡写清输出频率、误差档位、CPU 主频（指定主频时显示命中/偏差）、占空比、ADS1230 校验以及所用引脚 · PLL 源；**点任意一张卡就进入第 5 步**。若只有偏差较大的方案，会提示回去改要求。自动模式下默认执行跨引脚全局优化：H743 预设 ADS1230 + CPU 400 MHz 时默认卡为 `MCO2 · PLL2P` 的 4.9152 MHz 精确匹配与 CPU 400 MHz 命中，另给“换 MCO1”卡展示固定 MCO1 时的最优取舍（4.933333 MHz / CPU 399.6 MHz）。
 5. **第 5 步 · 照这个配置（渐进披露与自由退出）**：集中展示通俗解释、关键指标（CPU 指标在指定主频时切换为“要求 X MHz → 实际 Y MHz”）、CubeMX 风格 SVG 时钟树、复制配置与 CSV 导出（新增 `cpuTarget_MHz / cpuTargetFreq_MHz / cpuTargetErr_ppm` 列）；全部候选表（精度档筛选、相似组合折叠展开，CPU 列在指定主频时显示实际可达目标值）、各系列约束依据、建模说明折叠在本步末尾，随时可展开；点击任意候选行会同步回上方方案。
 6. **CubeMX 风格时钟树**：`viewBox 0 0 1240 380`。上方一行是 CPU 主频 · SYSCLK → AHB 分频 → HCLK → APB 分频 → PCLK；下方 MCO 路径中 PLLM → PLL 参考 → PLLN → VCO → PLL 抽头 → PLL 输出包在浅蓝圆角 `.pll-group` 大框里，再接 MCO 分频、MCO 引脚与负载；蓝色系高亮当前方案，CPU 框说明 CPU 与 MCO 共用同一 VCO / 用同一 VCO 的另一抽头 / 走独立 PLL1 配置 / F1 取 VCO。手机端时钟树横向滑动查看。
 7. **顶部步骤条**：始终显示 5 个步骤与已完成步骤，可直接点击已完成的步骤回退修改；重新选择用途或修改参数后会重置后续选择，避免沿用过期方案。
+8. **自动选择 MCO 引脚 / PLL 抽头（2027-01-01 新增）**：`state.pinId` 默认 `auto`；多引脚 profile 在 `#pin` 首项提供“自动（在所有 MCO 引脚 / PLL 抽头中选最优）”，自动模式下 `updateTapOptions` 隐藏抽头下拉并把 `tapKey` 设为 `auto`，`solve()` 调用 `solveCandidatesAllPins(profile, { ...options, allPins: true })`。`solveCandidatesAllPins` 对每个引脚分别求解后清除旧标记、重算全局 `isBestMco / isBestCpu`，按同一 `compareCandidates` 排序取前 `limit`，并把每个引脚的最优候选标记 `isPinBest` 补回列表（MCO2 的 200 条精确候选不会再把 MCO1 最优挤出列表）；相似折叠 key 加入 `pinId`，避免不同引脚合并。候选项统一带 `pinId / pinLabel`，结果页标题、指标 chips、第 5 步元信息、时钟树、复制配置与 CSV 均按候选自身引脚展示。

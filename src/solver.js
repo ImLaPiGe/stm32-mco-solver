@@ -53,6 +53,7 @@ export function similarGroupKey(cand) {
   const ppmKey = Math.round((Number(cand.ppm) || 0) * 100);
   const cpuKey = cand.cpuFreq == null ? 'na' : Math.round(cand.cpuFreq * 1000);
   return [
+    cand.pinId || '',
     accuracyTier(cand.ppm),
     cand.direct ? 'direct' : 'pll',
     cand.tapKey,
@@ -301,6 +302,87 @@ function compareCandidates(target, cpuTarget = 0) {
 }
 
 /**
+ * 自动模式：在所有 MCO 引脚及其全部合法 PLL 抽头中枚举，合并后按同一排序规则选出最优，
+ * 并把“MCO 最准 / CPU 最准”两个全局极端取舍保留进候选列表。
+ */
+function solveCandidatesAllPins(profile, options = {}) {
+  const t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  const limit = Math.max(1, Number(options.limit) || 200);
+  const target = Number(options.target);
+  const cpuTarget = Number(options.cpuTarget) > 0 ? Number(options.cpuTarget) : 0;
+  const merged = [];
+  const pinBests = [];
+  let generated = 0;
+  let excluded = 0;
+  for (const pn of profile.pins) {
+    const r = solveCandidates(profile, { ...options, allPins: false, pinId: pn.id, limit });
+    generated += r.stats.generated;
+    excluded += r.stats.excluded;
+    if (r.candidates[0]) pinBests.push(r.candidates[0]);
+    for (const c of r.candidates) merged.push(c);
+  }
+  const t1 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  if (!merged.length) {
+    return { candidates: [], stats: { excluded, generated, ms: t1 - t0 } };
+  }
+  const cmp = compareCandidates(target, cpuTarget);
+  for (const c of merged) {
+    delete c.isBestMco;
+    delete c.isBestCpu;
+    delete c.isPinBest;
+  }
+  for (const c of pinBests) c.isPinBest = true;
+  let bestMcoCand = null;
+  let bestCpuCand = null;
+  if (cpuTarget > 0) {
+    for (const cand of merged) {
+      const ac = cand.cpuTargetPpm == null ? Infinity : Math.abs(cand.cpuTargetPpm);
+      if (bestMcoCand == null) {
+        bestMcoCand = cand;
+      } else {
+        const bm = Math.abs(bestMcoCand.ppm);
+        const bc = bestMcoCand.cpuTargetPpm == null ? Infinity : Math.abs(bestMcoCand.cpuTargetPpm);
+        if (Math.abs(cand.ppm) < bm - 1e-12 || (Math.abs(Math.abs(cand.ppm) - bm) <= 1e-12 && ac < bc - 1e-9)) {
+          bestMcoCand = cand;
+        }
+      }
+      if (bestCpuCand == null) {
+        bestCpuCand = cand;
+      } else {
+        const bc = bestCpuCand.cpuTargetPpm == null ? Infinity : Math.abs(bestCpuCand.cpuTargetPpm);
+        const bm = Math.abs(bestCpuCand.ppm);
+        if (ac < bc - 1e-9 || (Math.abs(ac - bc) <= 1e-9 && Math.abs(cand.ppm) < bm - 1e-12)) {
+          bestCpuCand = cand;
+        }
+      }
+    }
+  }
+  merged.sort(cmp);
+  const list = merged.slice(0, limit);
+  // 自动模式下每个引脚的最优方案都保留进列表（即使全局前 200 条被另一个引脚占满），
+  // 方便界面给出“固定用另一个 MCO 引脚”的备选卡，也方便专家表格查看。
+  for (const c of pinBests) {
+    if (!list.includes(c)) list.push(c);
+  }
+  if (cpuTarget > 0) {
+    if (bestMcoCand) {
+      bestMcoCand.isBestMco = true;
+      if (!list.includes(bestMcoCand)) list.push(bestMcoCand);
+    }
+    if (bestCpuCand) {
+      bestCpuCand.isBestCpu = true;
+      if (!list.includes(bestCpuCand)) list.push(bestCpuCand);
+    }
+  }
+  list.sort(cmp);
+  return {
+    candidates: list,
+    stats: { excluded, generated, ms: t1 - t0 },
+    autoPins: profile.pins.map((pn) => pn.id)
+  };
+}
+
+/**
  * Enumerate all valid MCO configurations for a profile/pin.
  *
  * options:
@@ -312,9 +394,13 @@ function compareCandidates(target, cpuTarget = 0) {
  *   tapKey      optional restrict to one pllSource key; 'auto' / undefined = all
  *   vcoOverride { lo, hi } optional custom VCO range (used by custom profile)
  *   cpuTarget   optional desired CPU/SYSCLK frequency (MHz); 0/undefined = no requirement
+ *   allPins     true = 自动在所有 MCO 引脚间枚举并合并排序（自动选择 MCO1/MCO2 与最优 PLL）
  *   limit       max kept candidates (default 200)
  */
 export function solveCandidates(profile, options = {}) {
+  if (options.allPins && profile && Array.isArray(profile.pins) && profile.pins.length > 1) {
+    return solveCandidatesAllPins(profile, options);
+  }
   const pin = findPin(profile, options.pinId);
   if (!profile || !pin) return { candidates: [], stats: { excluded: 0, generated: 0, ms: 0 } };
 
@@ -347,6 +433,8 @@ export function solveCandidates(profile, options = {}) {
   let bestCpuCand = null;
 
   function pushCand(cand) {
+    cand.pinId = pin.id;
+    cand.pinLabel = pin.label || pin.id;
     cand.err = Math.abs(cand.out - target);
     cand.ppm = (cand.out - target) / target * 1e6;
     cand.dutyOk = isEvenDuty(cand.k);
