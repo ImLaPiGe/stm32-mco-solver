@@ -26,7 +26,31 @@ const state = {
   pin: null,
   target: 0,
   srcF: 0,
-  tierFilter: 'all'
+  tierFilter: 'all',
+  preset: 'ads1230'
+};
+
+const PRESETS = {
+  ads1230: {
+    target: 4.9152,
+    ads: true,
+    note: 'ADS1230 用 4.9152 MHz 主时钟时，10 SPS 采样率与 50/60 Hz 陷波最准确。'
+  },
+  audio: {
+    target: 12.288,
+    ads: false,
+    note: '12.288 MHz 是音频采样常用主时钟（48 kHz 的整数倍），按这个目标来找即可。'
+  },
+  std8: {
+    target: 8,
+    ads: false,
+    note: '8 MHz 适合普通 MCU 外设 / 调试时钟；如果只是要一个稳妥的方波，用这个最简单。'
+  },
+  custom: {
+    target: null,
+    ads: false,
+    note: '在“想让 MCO 输出多少 MHz？”里直接填你的目标频率即可。'
+  }
 };
 
 let solveTimer = 0;
@@ -73,8 +97,46 @@ function init() {
   fillPins('MCO1');
   renderLibrary();
   bindEvents();
+  bindPresets();
   syncUi();
   solve();
+}
+
+function setActivePreset(id) {
+  state.preset = id;
+  for (const btn of document.querySelectorAll('#presetRow .preset')) {
+    btn.classList.toggle('active', btn.dataset.preset === id);
+  }
+  const pr = PRESETS[id];
+  if ($('presetNote') && pr) $('presetNote').textContent = pr.note;
+}
+
+function bindPresets() {
+  for (const btn of document.querySelectorAll('#presetRow .preset')) {
+    btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
+  }
+}
+
+function applyPreset(id) {
+  const pr = PRESETS[id];
+  if (!pr) return;
+  setActivePreset(id);
+  if (pr.target != null) $('ftarget').value = pr.target;
+  $('adsCheck').checked = !!pr.ads;
+  if (id === 'custom') {
+    $('ftarget').focus();
+    if ($('ftarget').select) $('ftarget').select();
+  }
+  solve();
+}
+
+function markCustomPresetIfNeeded() {
+  const pr = PRESETS[state.preset];
+  if (!pr || pr.target == null) return;
+  if (Math.abs(Number($('ftarget').value) - pr.target) > 1e-9) {
+    setActivePreset('custom');
+    if ($('adsCheck').checked) $('adsCheck').checked = false;
+  }
 }
 
 function fillPins(preferredId) {
@@ -108,10 +170,14 @@ function syncUi() {
     pllOpt.disabled = false;
   }
   const path = currentPath();
-  $('srcLabel').textContent = path === 'pll' ? 'PLL 输入源频率（MHz）' : '直通源频率（MHz）';
+  $('srcLabel').textContent = path === 'pll' ? '板上时钟源是多少 MHz？' : '直通到 MCO 的时钟频率（MHz）';
   $('inputHint').textContent = path === 'pll'
-    ? '填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；求解器会枚举前置分频 / PLLM，把参考输入压进该档合法范围。'
+    ? '填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；求解器会自动选好前置分频、PLLM/PLLN/PLL 抽头和 MCO 分频。'
     : '填直接送入 MCO 的时钟频率（如 SYSCLK / HSE / HSI / MSI）；求解器只枚举当前引脚的 MCO 预分频。';
+  if ($('mcuHelp')) {
+    $('mcuHelp').textContent = `${p.group} · 已内置 ${p.pins.length} 个 MCO 引脚` +
+      (p.cpuMax ? `，CPU 最高 ${p.cpuMax} MHz` : '') + '；不确定就保留默认。';
+  }
 
   $('customVcoWrap').hidden = p.id !== 'custom';
   updateTapOptions();
@@ -307,10 +373,107 @@ function solve() {
 
   renderBest(p, pin, res.candidates[0], inp.target);
   renderTable(p, pin, res.candidates, inp.target, keptForUi);
+  renderNudgeCards(p, pin, res.candidates);
   renderChain(res.candidates[state.selectedIndex], p, pin, inp);
 }
 
+function accuracyPlain(ppm) {
+  const a = Math.abs(ppm);
+  if (a < 0.05) return '频率刚刚好命中目标';
+  if (a <= 100) return `频率误差只有 ${a.toFixed(1)} ppm（约 ${(a / 1e4).toFixed(4)}%），几乎可以当成命中`;
+  if (a <= 1000) return `频率误差 ${a.toFixed(1)} ppm（约 ${(a / 1e4).toFixed(3)}%），通常够用`;
+  if (a <= 16000) return `频率误差约 ${(a / 1e4).toFixed(2)}%，在 ±1.6% 内，精度要求不高时可用`;
+  return `频率偏差约 ${(a / 1e4).toFixed(2)}%，超出了 ±1.6%，建议换输入源或放宽目标`;
+}
+
+function plainWhy(b, p) {
+  if (b.direct) {
+    return `${accuracyPlain(b.ppm)}：不经过 PLL，把输入时钟直接 ÷${divText(b.k)}，得到 ${formatFreq(b.out, 6)} MHz。`;
+  }
+  const pre = b.preDiv !== 1 ? `先把输入 ÷${b.preDiv}，再` : '';
+  const cpu = b.cpuFreq != null
+    ? `同时 CPU 主频可以做到 ${formatFreq(b.cpuFreq, 3)} MHz` +
+      (p && p.cpuMax ? `（芯片上限 ${p.cpuMax} MHz，不会超频）` : '') + '。'
+    : 'CPU 主频潜力暂无可用的估算上限。';
+  return `${accuracyPlain(b.ppm)}：${pre}把 PLL 调到 VCO ${formatFreq(b.vco, 3)} MHz，经 ${b.tapLabel} ÷${divText(b.p)} 得到 ${formatFreq(b.po, 4)} MHz，再 ÷${divText(b.k)} 输出 ${formatFreq(b.out, 6)} MHz。${cpu}`;
+}
+
+const NUDGE_ROLES = {
+  exact: ['最稳', '完全命中目标频率'],
+  near: ['高精度替代', '误差 ≤ ±0.01%，精度几乎不损失'],
+  usable: ['CPU 更高', '误差 ≤ ±0.1%，换取更高 CPU 主频'],
+  coarse: ['更宽松', '误差 ≤ ±1.6%，只对精度要求低时选'],
+  far: ['偏差较大', '不建议优先使用']
+};
+
+function renderNudgeCards(p, pin, candidates) {
+  const box = $('nudgeCards');
+  if (!box) return;
+  box.textContent = '';
+  const seen = new Set();
+  const picks = [];
+  for (let i = 0; i < candidates.length && picks.length < 3; i++) {
+    const t = accuracyTierInfo(candidates[i].ppm).id;
+    if (t === 'far' || seen.has(t)) continue;
+    seen.add(t);
+    picks.push(i);
+  }
+  if (!picks.length && candidates.length) picks.push(0);
+
+  for (const idx of picks) {
+    const c = candidates[idx];
+    const tier = accuracyTierInfo(c.ppm);
+    const role = NUDGE_ROLES[tier.id] || [tier.label, tier.desc];
+    const isDefault = idx === 0;
+    const active = idx === state.selectedIndex;
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'nudge-card' + (isDefault ? ' default-card' : '') + (active ? ' active' : '');
+    card.dataset.idx = String(idx);
+    const cpuText = c.cpuFreq != null
+      ? `CPU ${formatFreq(c.cpuFreq, 1)} MHz${p && p.cpuMax ? ` / 上限 ${p.cpuMax} MHz` : ''}`
+      : 'CPU 潜力 —';
+    let extra = `占空比 ${dutyText(c.k)}`;
+    if ($('adsCheck') && $('adsCheck').checked) {
+      const a = checkAds1230(c.out);
+      extra += a.pass ? ' · ADS1230 ✓' : ' · ADS1230 超 ±1Hz';
+    }
+    card.innerHTML =
+      `<span class="nc-role">${isDefault ? '默认推荐 · ' : ''}${esc(role[0])}</span>` +
+      `<span class="nc-freq">${esc(formatFreq(c.out, 6))}<small>MHz</small></span>` +
+      `<span class="nc-acc">${esc(tier.label)} · ${esc(tier.id === 'exact' ? '0 ppm（刚刚好）' : signed(c.ppm, 1) + ' ppm')}</span>` +
+      `<span class="nc-cpu">${esc(cpuText)}</span>` +
+      `<span class="nc-desc">${esc(role[1])} · ${esc(extra)}</span>` +
+      `<span class="nc-cta">${active ? '当前选择 ✓' : '选这个'}</span>`;
+    card.addEventListener('click', () => selectRow(idx));
+    box.appendChild(card);
+  }
+  updateNudgeSelection();
+}
+
+function updateNudgeSelection() {
+  for (const card of document.querySelectorAll('#nudgeCards .nudge-card')) {
+    const idx = Number(card.dataset.idx);
+    const active = idx === state.selectedIndex;
+    card.classList.toggle('active', active);
+    const cta = card.querySelector('.nc-cta');
+    if (cta) cta.textContent = active ? '当前选择 ✓' : '选这个';
+  }
+}
+
 function renderBest(p, pin, b, target) {
+  const tier = accuracyTierInfo(b.ppm);
+  const isDefault = state.selectedIndex === 0;
+  if ($('defaultPill')) {
+    $('defaultPill').textContent = isDefault ? `已帮你选好默认方案 · ${tier.label}` : `你选择了替代方案 · ${tier.label}`;
+  }
+  if ($('plainWhy')) $('plainWhy').textContent = plainWhy(b, p);
+  if ($('copyMainBtn')) $('copyMainBtn').textContent = isDefault ? '采用推荐配置 · 复制' : '采用当前方案 · 复制';
+  if ($('actionNote')) {
+    $('actionNote').textContent = isDefault
+      ? '默认推荐已选好；复制后可直接按参数配置 RCC / MCO 寄存器。'
+      : '当前选的是替代方案；复制按钮会复制这一组参数。';
+  }
   $('bestOut').innerHTML = `${formatFreq(b.out, 6)}<span class="u">MHz</span>`;
   if (b.direct) {
     $('bestSub').textContent = `源直通：${formatFreq(state.srcF, 4)} MHz ÷ ${divText(b.k)} = ${formatFreq(b.out, 6)} MHz`;
@@ -552,7 +715,10 @@ function selectRow(idx) {
     tr.classList.toggle('selected', Number(tr.dataset.index) === idx);
   }
   const inp = readInputs();
-  renderChain(res.candidates[idx], state.profile, state.pin, inp);
+  const cand = res.candidates[idx];
+  if (state.profile && state.pin) renderBest(state.profile, state.pin, cand, inp.target);
+  renderChain(cand, state.profile, state.pin, inp);
+  updateNudgeSelection();
 }
 
 function showEmpty(msg, p, pin) {
@@ -570,6 +736,11 @@ function showEmpty(msg, p, pin) {
   if ($('bestCpu')) $('bestCpu').textContent = '—';
   $('bestChips').textContent = '';
   if ($('tierBar')) $('tierBar').textContent = '';
+  if ($('nudgeCards')) $('nudgeCards').textContent = '';
+  if ($('plainWhy')) $('plainWhy').textContent = msg;
+  if ($('defaultPill')) $('defaultPill').textContent = '暂无方案';
+  if ($('copyMainBtn')) $('copyMainBtn').textContent = '暂无可用方案 · 复制';
+  if ($('actionNote')) $('actionNote').textContent = '请先调整源频率 / 目标频率，或换一个芯片系列。';
   const v = $('verdict');
   v.className = 'verdict warn';
   v.textContent = msg;
@@ -771,7 +942,8 @@ function configText() {
 async function copyConfig() {
   const txt = configText();
   if (!txt) return;
-  const btn = $('copyBtn');
+  const btns = [$('copyBtn'), $('copyMainBtn')].filter(Boolean);
+  const olds = btns.map((b) => b.textContent);
   try {
     if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(txt);
     else {
@@ -784,12 +956,11 @@ async function copyConfig() {
       document.execCommand('copy');
       ta.remove();
     }
-    const old = btn.textContent;
-    btn.textContent = '已复制 ✓';
-    setTimeout(() => { btn.textContent = old; }, 1400);
+    btns.forEach((b) => { b.textContent = '已复制 ✓'; });
+    setTimeout(() => { btns.forEach((b, i) => { b.textContent = olds[i]; }); }, 1400);
   } catch (e) {
-    btn.textContent = '复制失败';
-    setTimeout(() => { btn.textContent = '复制选中配置'; }, 1400);
+    btns.forEach((b) => { b.textContent = '复制失败'; });
+    setTimeout(() => { btns.forEach((b, i) => { b.textContent = olds[i]; }); }, 1400);
   }
 }
 
@@ -860,12 +1031,14 @@ function bindEvents() {
 
   for (const id of ['src', 'ftarget', 'sysclk', 'ahbdiv', 'apbdiv', 'cvcoMin', 'cvcoMax']) {
     $(id).addEventListener('input', () => {
+      if (id === 'ftarget') markCustomPresetIfNeeded();
       clearTimeout(solveTimer);
       solveTimer = setTimeout(solve, 120);
     });
   }
   $('solveBtn').addEventListener('click', solve);
   $('copyBtn').addEventListener('click', copyConfig);
+  if ($('copyMainBtn')) $('copyMainBtn').addEventListener('click', copyConfig);
   $('csvBtn').addEventListener('click', exportCsv);
 }
 

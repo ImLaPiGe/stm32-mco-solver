@@ -3,96 +3,123 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>STM32 MCO 时钟求解器</title>
-  <meta name="description" content="Open-source STM32 MCO clock output solver: enumerate legal PLL + MCO prescaler combinations from official STM32 reference manuals and datasheets.">
+  <title>STM32 MCO 时钟助手</title>
+  <meta name="description" content="Open-source STM32 MCO clock helper: choose a chip and target frequency, get a human-friendly recommended clock plan with clear accuracy/CPU trade-offs.">
   <link rel="stylesheet" href="./src/styles.css">
 </head>
 <body>
 <div class="wrap">
 
   <header class="hero-head">
-    <div class="kicker">Open Source · STM32 Clock Tree Solver</div>
-    <h1>STM32 MCO 时钟求解器</h1>
-    <p>按各系列真实的 <b>PLL 参考输入 / VCO 频段 / PLL 抽头分频 / MCO 预分频</b> 约束枚举，直接给出可落到寄存器的 MCO 输出频率与误差；结果按频率精度档分类，同一档内优先 CPU 主频潜力更高且不超过芯片上限的方案，相似分频组合自动归类折叠。内置 F1 / F4 / F7 / L4 / L4+ / L5 / G0 / G0B / G4 / WB / WL / H5 / H7 / U5 / C0，并支持自定义档。</p>
+    <div class="kicker">STM32 MCO 时钟助手 · 开源</div>
+    <h1>不用啃手册，帮你把 MCO 时钟选好</h1>
+    <p class="lead">选芯片、填目标频率，剩下的交给它。默认方案已经按“频率准、CPU 主频尽量高”排好；不确定就直接用第一张推荐卡。想自己挑时，下面会把<strong>更准</strong>、<strong>CPU 更高</strong>、<strong>更宽松</strong>的替代方案摆在一起，不要求你一定完美命中频率。</p>
   </header>
 
   <section class="panel">
-    <h2>输入</h2>
-    <div class="grid">
-      <div class="field">
-        <label for="mcu">芯片系列</label>
+    <h2><span>1 · 告诉它你要做什么</span><span class="head-meta">通常 30 秒完成</span></h2>
+
+    <div class="preset-block">
+      <div class="block-label">常见用途（点一下自动填好）</div>
+      <div class="preset-row" id="presetRow" role="group" aria-label="常见用途预设">
+        <button type="button" class="preset active" data-preset="ads1230"><b>ADS1230 称重传感器</b><span>4.9152 MHz · 10 SPS 最准</span></button>
+        <button type="button" class="preset" data-preset="audio"><b>音频 / 采样时钟</b><span>12.288 MHz · 常见音频主线</span></button>
+        <button type="button" class="preset" data-preset="std8"><b>普通外设 8 MHz</b><span>通用 MCU 外设时钟</span></button>
+        <button type="button" class="preset" data-preset="custom"><b>自己填频率</b><span>直接改下面的目标频率</span></button>
+      </div>
+      <div class="preset-note" id="presetNote">ADS1230 用 4.9152 MHz 主时钟时，10 SPS 采样率与 50/60 Hz 陷波最准确。</div>
+    </div>
+
+    <div class="grid main-grid">
+      <div class="field field-wide">
+        <label for="mcu">你用的是哪颗 STM32？</label>
         <select id="mcu"></select>
+        <small class="field-help" id="mcuHelp">已内置 20 个系列/型号档，不确定就保留默认。</small>
       </div>
       <div class="field">
-        <label for="pin">MCO 引脚</label>
-        <select id="pin"></select>
-      </div>
-      <div class="field">
-        <label for="path">输出路径</label>
-        <select id="path">
-          <option value="pll">经 PLL</option>
-          <option value="direct">源直通（仅 MCO 分频）</option>
-        </select>
-      </div>
-      <div class="field" id="tapField" hidden>
-        <label for="pllTap">PLL 抽头</label>
-        <select id="pllTap"></select>
-      </div>
-      <div class="field">
-        <label for="src" id="srcLabel">PLL 输入源频率（MHz）</label>
+        <label for="src" id="srcLabel">板上时钟源是多少 MHz？</label>
         <input id="src" type="number" value="12" step="0.0001" min="0.000001" inputmode="decimal">
+        <small class="field-help">填晶振 / 外部时钟标称值；常见 8、12、25 MHz。</small>
       </div>
       <div class="field">
-        <label for="ftarget">目标频率（MHz）</label>
+        <label for="ftarget">想让 MCO 输出多少 MHz？</label>
         <input id="ftarget" type="number" value="4.9152" step="0.0001" min="0.000001" inputmode="decimal">
-      </div>
-      <div class="field">
-        <label>约束开关</label>
-        <label class="check"><input id="evenOnly" type="checkbox">仅接受 50% 占空比 MCO 分频</label>
-      </div>
-      <div class="field">
-        <label>ADS1230 校验（可选）</label>
-        <label class="check"><input id="adsCheck" type="checkbox" checked>按 10SPS / ±1Hz 陷波判定</label>
-      </div>
-      <div class="field">
-        <label for="sysclk">SYSCLK（MHz，仅时钟树显示）</label>
-        <input id="sysclk" type="number" value="240" step="0.001" min="0" inputmode="decimal">
-      </div>
-      <div class="field">
-        <label for="ahbdiv">AHB 分频（HPRE）</label>
-        <input id="ahbdiv" type="number" value="2" step="1" min="1" inputmode="numeric">
-      </div>
-      <div class="field">
-        <label for="apbdiv">APB 分频（PPRE）</label>
-        <input id="apbdiv" type="number" value="2" step="1" min="1" inputmode="numeric">
-      </div>
-      <div class="field" id="customVcoWrap" hidden>
-        <label>自定义 VCO 范围（MHz）</label>
-        <div class="dual">
-          <input id="cvcoMin" type="number" value="192" step="1" inputmode="decimal" aria-label="VCO 下限">
-          <input id="cvcoMax" type="number" value="836" step="1" inputmode="decimal" aria-label="VCO 上限">
-        </div>
+        <small class="field-help">不确定就保留上面的用途预设。</small>
       </div>
     </div>
-    <div class="cons" id="consBox"></div>
+
     <div class="toolbar">
-      <button class="primary" id="solveBtn" type="button">求解</button>
-      <button id="copyBtn" type="button">复制选中配置</button>
+      <button class="primary" id="solveBtn" type="button">重新推荐方案</button>
+      <button id="copyBtn" type="button">复制推荐配置</button>
       <button id="csvBtn" type="button">导出 CSV</button>
     </div>
-    <div class="hint" id="inputHint">经 PLL 时填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；源直通时填直接送入 MCO 的时钟频率（例如 SYSCLK）。</div>
+    <div class="hint" id="inputHint">经 PLL 时填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；求解器会自动选好前置分频、PLLM/PLLN/PLL 抽头和 MCO 分频。</div>
+
+    <details class="adv" id="advancedBox">
+      <summary>高级选项（一般不用改：引脚 / 输出路径 / PLL 抽头 / 时钟树参数）</summary>
+      <div class="grid adv-grid">
+        <div class="field">
+          <label for="pin">MCO 引脚</label>
+          <select id="pin"></select>
+        </div>
+        <div class="field">
+          <label for="path">输出路径</label>
+          <select id="path">
+            <option value="pll">经 PLL</option>
+            <option value="direct">源直通（仅 MCO 分频）</option>
+          </select>
+        </div>
+        <div class="field" id="tapField" hidden>
+          <label for="pllTap">PLL 抽头</label>
+          <select id="pllTap"></select>
+        </div>
+        <div class="field">
+          <label>精度 / 占空比约束</label>
+          <label class="check"><input id="evenOnly" type="checkbox">仅接受 50% 占空比 MCO 分频</label>
+        </div>
+        <div class="field">
+          <label>ADS1230 校验（可选）</label>
+          <label class="check"><input id="adsCheck" type="checkbox" checked>按 10SPS / ±1Hz 陷波判定</label>
+        </div>
+        <div class="field">
+          <label for="sysclk">SYSCLK（MHz，仅时钟树显示）</label>
+          <input id="sysclk" type="number" value="240" step="0.001" min="0" inputmode="decimal">
+        </div>
+        <div class="field">
+          <label for="ahbdiv">AHB 分频（HPRE）</label>
+          <input id="ahbdiv" type="number" value="2" step="1" min="1" inputmode="numeric">
+        </div>
+        <div class="field">
+          <label for="apbdiv">APB 分频（PPRE）</label>
+          <input id="apbdiv" type="number" value="2" step="1" min="1" inputmode="numeric">
+        </div>
+        <div class="field" id="customVcoWrap" hidden>
+          <label>自定义 VCO 范围（MHz）</label>
+          <div class="dual">
+            <input id="cvcoMin" type="number" value="192" step="1" inputmode="decimal" aria-label="VCO 下限">
+            <input id="cvcoMax" type="number" value="836" step="1" inputmode="decimal" aria-label="VCO 上限">
+          </div>
+        </div>
+      </div>
+      <div class="cons" id="consBox"></div>
+      <div class="hint">这些选项通常保持默认即可。想改用 MCO2、源直通，或只接受 50% 占空比时再打开。</div>
+    </details>
   </section>
 
-  <section class="panel">
-    <h2>最佳方案 <span id="cost" class="head-meta"></span></h2>
+  <section class="panel recommend-panel">
+    <h2><span>2 · 推荐方案</span><span id="cost" class="head-meta"></span></h2>
+    <div class="nudge-lead">
+      <span class="default-pill" id="defaultPill">默认推荐</span>
+      <span class="plain-why" id="plainWhy">正在计算…</span>
+    </div>
     <div class="hero">
       <div>
-        <div class="hero-label">MCO 输出</div>
+        <div class="hero-label">MCO 实际输出</div>
         <div class="hero-value" id="bestOut">—<span class="u">MHz</span></div>
         <div class="hero-sub" id="bestSub">等待求解</div>
       </div>
       <div class="metrics">
-        <div class="metric"><span>相对误差</span><strong id="bestErr">—</strong></div>
+        <div class="metric"><span>频率误差</span><strong id="bestErr">—</strong></div>
         <div class="metric"><span>PLL 参考输入</span><strong id="bestRef">—</strong></div>
         <div class="metric"><span>VCO / 档位</span><strong id="bestVco">—</strong></div>
         <div class="metric"><span>CPU 主频潜力</span><strong id="bestCpu">—</strong></div>
@@ -101,14 +128,22 @@
     </div>
     <div class="chips" id="bestChips"></div>
     <div class="verdict" id="verdict">—</div>
+    <div class="action-row">
+      <button class="primary big" id="copyMainBtn" type="button">采用推荐配置 · 复制</button>
+      <span class="action-note" id="actionNote">复制后可直接按参数配置 RCC / MCO 寄存器。</span>
+    </div>
+
+    <h3 class="subhead">想换一换？把几种取舍摆在一起</h3>
+    <p class="subnote">不用自己翻 200 行表格：默认卡最稳；如果更在意 CPU 主频，可以直接点后面的替代卡，下面的时钟树和复制按钮会跟着变。</p>
+    <div class="nudge-cards" id="nudgeCards"></div>
   </section>
 
   <section class="panel">
-    <h2>时钟树 <span id="chainMeta" class="head-meta"></span></h2>
+    <h2><span>3 · 它是怎么接的</span><span id="chainMeta" class="head-meta"></span></h2>
     <div class="tree-legend">
       <span><i class="lg lg-on"></i>高亮 = 当前选中方案的 MCO 路径</span>
       <span><i class="lg lg-main"></i>灰蓝 = 仅展示的主时钟链</span>
-      <span>点击候选表任意一行可切换高亮路径</span>
+      <span>点上面的替代卡或下方候选表可切换路径</span>
     </div>
     <div class="tree-wrap">
       <svg id="clockTree" class="tree" viewBox="0 0 1180 230" role="img" aria-label="主时钟链与 MCO 支路时钟树"></svg>
@@ -116,53 +151,62 @@
     <div class="hint" id="chainNote">PLL 输出抽头与 MCO 预分频均由求解器枚举；主时钟链不参与本次 MCO 求解。</div>
   </section>
 
-  <section class="panel">
-    <h2>候选方案 <span id="countText" class="head-meta"></span></h2>
-    <div class="tier-bar" id="tierBar" role="group" aria-label="按频率精度档分类"></div>
-    <div class="table-wrap">
-      <table id="resultTable">
-        <thead>
-          <tr>
-            <th>#</th><th>路径 / 抽头</th><th>预分频</th><th>M</th><th>Ref<br>MHz</th><th>档位</th>
-            <th>N</th><th>VCO<br>MHz</th><th>CPU 主频<br>MHz</th><th>PLL÷</th><th>Post÷</th><th>PLL Out<br>MHz</th>
-            <th>MCO÷</th><th>输出<br>MHz</th><th>误差<br>ppm</th><th>占空比 / 备注</th>
-          </tr>
-        </thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>
-    <div class="empty" id="emptyState" hidden></div>
-    <div class="hint">按频率精度档分类（精确匹配 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）；同一精度档内优先 CPU 主频潜力更高的方案，同类分频组合自动折叠为一行，点“展开其余”查看等价分频。点击任意一行可选中该方案（用于复制配置）；CSV 导出最多 200 条。</div>
+  <section class="panel fold-panel">
+    <details class="adv" id="expertBox">
+      <summary>专家查看：全部候选方案（按频率精度档分类，相似分频组合自动折叠）</summary>
+      <h2 class="details-title">候选方案 <span id="countText" class="head-meta"></span></h2>
+      <div class="tier-bar" id="tierBar" role="group" aria-label="按频率精度档分类"></div>
+      <div class="table-wrap">
+        <table id="resultTable">
+          <thead>
+            <tr>
+              <th>#</th><th>路径 / 抽头</th><th>预分频</th><th>M</th><th>Ref<br>MHz</th><th>档位</th>
+              <th>N</th><th>VCO<br>MHz</th><th>CPU 主频<br>MHz</th><th>PLL÷</th><th>Post÷</th><th>PLL Out<br>MHz</th>
+              <th>MCO÷</th><th>输出<br>MHz</th><th>误差<br>ppm</th><th>占空比 / 备注</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="emptyState" hidden></div>
+      <div class="hint">按频率精度档分类（精确匹配 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）；同一精度档内优先 CPU 主频潜力更高的方案，同类分频组合自动折叠为一行，点“展开其余”查看等价分频。点击任意一行会同步到上方推荐方案；CSV 导出最多 200 条。</div>
+    </details>
   </section>
 
-  <section class="panel">
-    <h2>系列约束与依据 <span id="profileConf" class="head-meta"></span></h2>
-    <div class="proof" id="profileNote">—</div>
-    <div class="table-wrap">
-      <table id="libTable">
-        <thead>
-          <tr>
-            <th>系列 / 型号</th><th>MCO</th><th>PLL Ref</th><th>VCO 频段</th><th>M / N</th>
-            <th>PLL 抽头（分频 / 输出上限）</th><th>MCO 分频</th><th>MCO 上限</th><th>依据</th><th>置信</th>
-          </tr>
-        </thead>
-        <tbody id="libRows"></tbody>
-      </table>
-    </div>
-    <div class="hint">置信：<span class="v-ok">已核实</span> = 已对照 ST 参考手册 / 数据手册 / 官方 HAL 或 CMSIS 头文件；<span class="v-chk">需复核</span> = 仍有子型号或电压档差异，打样前请对照具体型号 RM/DS。</div>
+  <section class="panel fold-panel">
+    <details class="adv" id="refBox">
+      <summary>各系列约束与依据 <span id="profileConf" class="head-meta"></span></summary>
+      <div class="proof" id="profileNote">—</div>
+      <div class="table-wrap">
+        <table id="libTable">
+          <thead>
+            <tr>
+              <th>系列 / 型号</th><th>MCO</th><th>PLL Ref</th><th>VCO 频段</th><th>M / N</th>
+              <th>PLL 抽头（分频 / 输出上限）</th><th>MCO 分频</th><th>MCO 上限</th><th>依据</th><th>置信</th>
+            </tr>
+          </thead>
+          <tbody id="libRows"></tbody>
+        </table>
+      </div>
+      <div class="hint">置信：<span class="v-ok">已核实</span> = 已对照 ST 参考手册 / 数据手册 / 官方 HAL 或 CMSIS 头文件；<span class="v-chk">需复核</span> = 仍有子型号或电压档差异，打样前请对照具体型号 RM/DS。</div>
+    </details>
   </section>
 
-  <section class="panel notes">
-    <h2>建模说明</h2>
-    <ul>
-      <li><b>核心修正（相对旧版 v8）</b>：F4 / F7 的 MCO 预分频只有 /1…/5（旧版的 /6.33、/7.75、/16 并非 MCO 分频）；L4 / L4+ / G4 / WB / L5 的 MCO 分频只有 /1,/2,/4,/8,/16；L4 / L4+ / G4 的 MCO 源是主 PLL 的 <b>R 输出</b>（PLLR 仅 /2,/4,/6,/8），不是 PLLP；G0 / G0B1 的 PLLR/PLLQ 分频为 2–8 连续整数，G0B1 的 MCOPRE 为 4 bit（可到 /1024）。</li>
-      <li><b>H5 / H7 抽头修正</b>：MCO1 的 PLL 源是 <b>PLL1Q</b>（Q 为 1–128），不是 PLLP；MCO2 可选 PLL1P 或 PLL2P。H7 的 PLL1P 必须为偶数 2–128（H723/H733 允许 1），PLL2P 不要求偶数；PLL 输出上限不再误用 VCO 上限（H743 按 480 MHz、H723/H7RS 按 550 MHz 档）。</li>
-      <li><b>F1</b>：没有 DIVM/DIVN/DIVP，只有 PLL 输入 ÷1/÷2、倍频 ×2…×16；MCO 选 PLL 时固定再 ÷2，MCO 本身无预分频。</li>
-      <li><b>路径分离</b>：选择“经 PLL”时只枚举 PLL 路径，选择“源直通”时只枚举直通；不会再在经 PLL 的结果里混入直通方案。</li>
-      <li><b>新增系列</b>：U5（PLL1R 输出、MCO 分频 /1,/2,/4,/8,/16、VCO 128–544 MHz）、L5、C0（无 PLL，仅直通，MCO 分频 /1…/128）、G0B1/G0C1 双 MCO，以及 WB / WL 拆分（WL 的 MCO 可选 PLLRCLK/PLLPCLK/PLLQCLK）。</li>
-      <li><b>未建模</b>：小数分频（fractional PLL）、PLLI2S / PLLSAI / PLL2 / PLL3 的完整系统时钟树、MCO 引脚复用与 GPIO 速度、具体封装的 AF 映射、VOS 电压档对 PLL 上限的影响。结果用于方案筛选，落地前请按对应型号 RM/DS 复核。</li>
-    </ul>
-    <p class="foot">数据来源与逐项核对记录见仓库 <code>docs/VERIFICATION.md</code>；许可证 MIT。</p>
+  <section class="panel notes fold-panel">
+    <details class="adv" id="notesBox">
+      <summary>建模说明与已知边界</summary>
+      <div class="notes-body">
+        <ul>
+          <li><b>核心修正（相对旧版 v8）</b>：F4 / F7 的 MCO 预分频只有 /1…/5（旧版的 /6.33、/7.75、/16 并非 MCO 分频）；L4 / L4+ / G4 / WB / L5 的 MCO 分频只有 /1,/2,/4,/8,/16；L4 / L4+ / G4 的 MCO 源是主 PLL 的 <b>R 输出</b>（PLLR 仅 /2,/4,/6,/8），不是 PLLP；G0 / G0B1 的 PLLR/PLLQ 分频为 2–8 连续整数，G0B1 的 MCOPRE 为 4 bit（可到 /1024）。</li>
+          <li><b>H5 / H7 抽头修正</b>：MCO1 的 PLL 源是 <b>PLL1Q</b>（Q 为 1–128），不是 PLLP；MCO2 可选 PLL1P 或 PLL2P。H7 的 PLL1P 必须为偶数 2–128（H723/H733 允许 1），PLL2P 不要求偶数；PLL 输出上限不再误用 VCO 上限（H743 按 480 MHz、H723/H7RS 按 550 MHz 档）。</li>
+          <li><b>F1</b>：没有 DIVM/DIVN/DIVP，只有 PLL 输入 ÷1/÷2、倍频 ×2…×16；MCO 选 PLL 时固定再 ÷2，MCO 本身无预分频。</li>
+          <li><b>路径分离</b>：选择“经 PLL”时只枚举 PLL 路径，选择“源直通”时只枚举直通；不会再在经 PLL 的结果里混入直通方案。</li>
+          <li><b>新增系列</b>：U5（PLL1R 输出、MCO 分频 /1,/2,/4,/8,/16、VCO 128–544 MHz）、L5、C0（无 PLL，仅直通，MCO 分频 /1…/128）、G0B1/G0C1 双 MCO，以及 WB / WL 拆分（WB 仅 PLLRCLK，WL 可选 PLLRCLK / PLLPCLK / PLLQCLK）。</li>
+          <li><b>未建模</b>：小数分频（fractional PLL）、PLLI2S / PLLSAI / PLL2 / PLL3 的完整系统时钟树、MCO 引脚复用与 GPIO 速度、具体封装的 AF 映射、VOS 电压档对 PLL 上限的影响。结果用于方案筛选，落地前请按对应型号 RM/DS 复核。</li>
+        </ul>
+        <p class="foot">数据来源与逐项核对记录见仓库 <code>docs/VERIFICATION.md</code>；许可证 MIT。</p>
+      </div>
+    </details>
   </section>
 
 </div>

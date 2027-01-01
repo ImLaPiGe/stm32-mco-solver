@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>STM32 MCO 时钟求解器</title>
-  <meta name="description" content="Open-source STM32 MCO clock output solver: enumerate legal PLL + MCO prescaler combinations from official STM32 reference manuals and datasheets.">
+  <title>STM32 MCO 时钟助手</title>
+  <meta name="description" content="Open-source STM32 MCO clock helper: choose a chip and target frequency, get a human-friendly recommended clock plan with clear accuracy/CPU trade-offs.">
   <style>
 :root {
   color-scheme: light;
@@ -49,6 +49,8 @@ body {
 h1 { margin: 12px 0 8px; font-size: clamp(24px, 3.5vw, 34px); line-height: 1.2; letter-spacing: -.02em; }
 .hero-head p { margin: 0; color: var(--muted); max-width: 860px; }
 .hero-head b { color: var(--ink); }
+.hero-head .lead { max-width: 920px; color: #405367; font-size: 14.5px; line-height: 1.7; }
+.hero-head .lead strong { color: var(--ink); font-weight: 750; }
 
 .panel {
   background: var(--panel);
@@ -80,6 +82,39 @@ select, input[type="number"] {
 }
 select:focus, input[type="number"]:focus { border-color: var(--accent-2); box-shadow: 0 0 0 3px rgba(14, 159, 134, .13); }
 input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); }
+
+.block-label { font-size: 12px; color: var(--muted); font-weight: 650; margin-bottom: 7px; }
+.preset-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.preset {
+  height: auto; min-height: 66px; padding: 10px 12px; text-align: left; border-radius: 11px;
+  display: flex; flex-direction: column; gap: 3px; background: #fbfcfe; font-weight: 500;
+}
+.preset b { font-size: 13px; color: var(--ink); }
+.preset span { font-size: 11.5px; color: var(--muted); font-weight: 500; line-height: 1.45; }
+.preset:hover { background: #f7fbfa; border-color: #b9d7cf; }
+.preset.active { background: var(--accent-soft); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.preset.active b { color: #075e50; }
+.preset.active span { color: #2d6a60; }
+.preset-note {
+  margin-top: 8px; padding: 7px 10px; border-radius: 8px; font-size: 12.5px;
+  color: #40556a; background: #f6faf9; border: 1px solid #d6ebe5;
+}
+.main-grid { grid-template-columns: 1.25fr 1fr 1fr; margin-top: 16px; }
+.field-help { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.adv { margin-top: 14px; border-top: 1px solid var(--line-soft); padding-top: 12px; }
+.adv > summary {
+  cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px;
+  font-size: 13px; font-weight: 650; color: #31506a;
+}
+.adv > summary::-webkit-details-marker { display: none; }
+.adv > summary::before { content: "▸"; color: var(--accent); font-size: 12px; transition: transform .15s; }
+.adv[open] > summary::before { transform: rotate(90deg); }
+.adv-grid { margin-top: 12px; }
+.details-title { margin-top: 16px; }
+.adv .hint { margin-top: 10px; }
+.fold-panel { padding: 14px 20px; }
+.fold-panel > details.adv { margin-top: 0; padding-top: 0; border-top: 0; }
+.fold-panel > details.adv[open] > summary { margin-bottom: 4px; }
 
 .cons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
 .cons > span {
@@ -141,6 +176,35 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .verdict.ok { background: var(--good-soft); border-color: #bfe6d1; color: #14532d; }
 .verdict.warn { background: var(--warn-soft); border-color: #f3d09a; color: #7a3e05; }
 .verdict.bad { background: var(--bad-soft); border-color: #f4b8b2; color: #8c1d15; }
+
+.nudge-lead { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px; margin: -2px 0 12px; }
+.default-pill {
+  display: inline-block; padding: 3px 10px; border-radius: 999px; white-space: nowrap;
+  background: var(--accent-soft); border: 1px solid #b9e2d7; color: #075e50; font-size: 12px; font-weight: 700;
+}
+.plain-why { flex: 1; min-width: 240px; font-size: 13px; line-height: 1.65; color: #31465a; }
+.action-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+button.big { height: 42px; padding: 0 18px; font-size: 14px; border-radius: 10px; }
+.action-note { font-size: 12px; color: var(--muted); }
+.subhead { margin: 20px 0 4px; font-size: 14px; line-height: 1.4; }
+.subnote { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+.nudge-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.nudge-card {
+  height: auto; text-align: left; padding: 12px 13px; border-radius: 12px;
+  display: flex; flex-direction: column; gap: 5px; background: #fbfcfe; border: 1px solid var(--line);
+  font-weight: 500; cursor: pointer;
+}
+.nudge-card:hover { background: #f8fdfc; border-color: var(--accent-2); }
+.nudge-card.default-card { background: linear-gradient(160deg, #f2fbf8, #fbfefd); border-color: #bfe3d8; }
+.nudge-card.active { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(11, 122, 104, .16); }
+.nc-role { font-size: 11.5px; color: #0a6b5a; font-weight: 700; letter-spacing: .02em; }
+.nc-freq { font-size: 22px; line-height: 1.15; letter-spacing: -.01em; font-weight: 800; color: var(--ink); }
+.nc-freq small { margin-left: 3px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.nc-acc { font-size: 12.5px; font-weight: 700; color: #244258; }
+.nc-cpu { font-size: 12px; font-weight: 650; color: #0b6b5b; }
+.nc-desc { font-size: 11.5px; line-height: 1.5; color: var(--muted); }
+.nc-cta { margin-top: 4px; font-size: 12px; font-weight: 700; color: var(--accent); }
+.nudge-card.active .nc-cta { color: #075e50; }
 
 .tree-legend {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px;
@@ -243,12 +307,16 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
 
 @media (max-width: 900px) {
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .main-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .preset-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .nudge-cards { grid-template-columns: 1fr; }
   .hero { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
   .wrap { padding: 18px 12px 36px; }
   .panel { padding: 16px 14px 14px; border-radius: 12px; }
-  .grid { grid-template-columns: 1fr; }
+  .grid, .main-grid { grid-template-columns: 1fr; }
+  .preset-row { grid-template-columns: 1fr; }
   .metrics { grid-template-columns: 1fr; }
   .tree-wrap { padding: 6px; }
 }
@@ -259,88 +327,115 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
 <div class="wrap">
 
   <header class="hero-head">
-    <div class="kicker">Open Source · STM32 Clock Tree Solver</div>
-    <h1>STM32 MCO 时钟求解器</h1>
-    <p>按各系列真实的 <b>PLL 参考输入 / VCO 频段 / PLL 抽头分频 / MCO 预分频</b> 约束枚举，直接给出可落到寄存器的 MCO 输出频率与误差；结果按频率精度档分类，同一档内优先 CPU 主频潜力更高且不超过芯片上限的方案，相似分频组合自动归类折叠。内置 F1 / F4 / F7 / L4 / L4+ / L5 / G0 / G0B / G4 / WB / WL / H5 / H7 / U5 / C0，并支持自定义档。</p>
+    <div class="kicker">STM32 MCO 时钟助手 · 开源</div>
+    <h1>不用啃手册，帮你把 MCO 时钟选好</h1>
+    <p class="lead">选芯片、填目标频率，剩下的交给它。默认方案已经按“频率准、CPU 主频尽量高”排好；不确定就直接用第一张推荐卡。想自己挑时，下面会把<strong>更准</strong>、<strong>CPU 更高</strong>、<strong>更宽松</strong>的替代方案摆在一起，不要求你一定完美命中频率。</p>
   </header>
 
   <section class="panel">
-    <h2>输入</h2>
-    <div class="grid">
-      <div class="field">
-        <label for="mcu">芯片系列</label>
+    <h2><span>1 · 告诉它你要做什么</span><span class="head-meta">通常 30 秒完成</span></h2>
+
+    <div class="preset-block">
+      <div class="block-label">常见用途（点一下自动填好）</div>
+      <div class="preset-row" id="presetRow" role="group" aria-label="常见用途预设">
+        <button type="button" class="preset active" data-preset="ads1230"><b>ADS1230 称重传感器</b><span>4.9152 MHz · 10 SPS 最准</span></button>
+        <button type="button" class="preset" data-preset="audio"><b>音频 / 采样时钟</b><span>12.288 MHz · 常见音频主线</span></button>
+        <button type="button" class="preset" data-preset="std8"><b>普通外设 8 MHz</b><span>通用 MCU 外设时钟</span></button>
+        <button type="button" class="preset" data-preset="custom"><b>自己填频率</b><span>直接改下面的目标频率</span></button>
+      </div>
+      <div class="preset-note" id="presetNote">ADS1230 用 4.9152 MHz 主时钟时，10 SPS 采样率与 50/60 Hz 陷波最准确。</div>
+    </div>
+
+    <div class="grid main-grid">
+      <div class="field field-wide">
+        <label for="mcu">你用的是哪颗 STM32？</label>
         <select id="mcu"></select>
+        <small class="field-help" id="mcuHelp">已内置 20 个系列/型号档，不确定就保留默认。</small>
       </div>
       <div class="field">
-        <label for="pin">MCO 引脚</label>
-        <select id="pin"></select>
-      </div>
-      <div class="field">
-        <label for="path">输出路径</label>
-        <select id="path">
-          <option value="pll">经 PLL</option>
-          <option value="direct">源直通（仅 MCO 分频）</option>
-        </select>
-      </div>
-      <div class="field" id="tapField" hidden>
-        <label for="pllTap">PLL 抽头</label>
-        <select id="pllTap"></select>
-      </div>
-      <div class="field">
-        <label for="src" id="srcLabel">PLL 输入源频率（MHz）</label>
+        <label for="src" id="srcLabel">板上时钟源是多少 MHz？</label>
         <input id="src" type="number" value="12" step="0.0001" min="0.000001" inputmode="decimal">
+        <small class="field-help">填晶振 / 外部时钟标称值；常见 8、12、25 MHz。</small>
       </div>
       <div class="field">
-        <label for="ftarget">目标频率（MHz）</label>
+        <label for="ftarget">想让 MCO 输出多少 MHz？</label>
         <input id="ftarget" type="number" value="4.9152" step="0.0001" min="0.000001" inputmode="decimal">
-      </div>
-      <div class="field">
-        <label>约束开关</label>
-        <label class="check"><input id="evenOnly" type="checkbox">仅接受 50% 占空比 MCO 分频</label>
-      </div>
-      <div class="field">
-        <label>ADS1230 校验（可选）</label>
-        <label class="check"><input id="adsCheck" type="checkbox" checked>按 10SPS / ±1Hz 陷波判定</label>
-      </div>
-      <div class="field">
-        <label for="sysclk">SYSCLK（MHz，仅时钟树显示）</label>
-        <input id="sysclk" type="number" value="240" step="0.001" min="0" inputmode="decimal">
-      </div>
-      <div class="field">
-        <label for="ahbdiv">AHB 分频（HPRE）</label>
-        <input id="ahbdiv" type="number" value="2" step="1" min="1" inputmode="numeric">
-      </div>
-      <div class="field">
-        <label for="apbdiv">APB 分频（PPRE）</label>
-        <input id="apbdiv" type="number" value="2" step="1" min="1" inputmode="numeric">
-      </div>
-      <div class="field" id="customVcoWrap" hidden>
-        <label>自定义 VCO 范围（MHz）</label>
-        <div class="dual">
-          <input id="cvcoMin" type="number" value="192" step="1" inputmode="decimal" aria-label="VCO 下限">
-          <input id="cvcoMax" type="number" value="836" step="1" inputmode="decimal" aria-label="VCO 上限">
-        </div>
+        <small class="field-help">不确定就保留上面的用途预设。</small>
       </div>
     </div>
-    <div class="cons" id="consBox"></div>
+
     <div class="toolbar">
-      <button class="primary" id="solveBtn" type="button">求解</button>
-      <button id="copyBtn" type="button">复制选中配置</button>
+      <button class="primary" id="solveBtn" type="button">重新推荐方案</button>
+      <button id="copyBtn" type="button">复制推荐配置</button>
       <button id="csvBtn" type="button">导出 CSV</button>
     </div>
-    <div class="hint" id="inputHint">经 PLL 时填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；源直通时填直接送入 MCO 的时钟频率（例如 SYSCLK）。</div>
+    <div class="hint" id="inputHint">经 PLL 时填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；求解器会自动选好前置分频、PLLM/PLLN/PLL 抽头和 MCO 分频。</div>
+
+    <details class="adv" id="advancedBox">
+      <summary>高级选项（一般不用改：引脚 / 输出路径 / PLL 抽头 / 时钟树参数）</summary>
+      <div class="grid adv-grid">
+        <div class="field">
+          <label for="pin">MCO 引脚</label>
+          <select id="pin"></select>
+        </div>
+        <div class="field">
+          <label for="path">输出路径</label>
+          <select id="path">
+            <option value="pll">经 PLL</option>
+            <option value="direct">源直通（仅 MCO 分频）</option>
+          </select>
+        </div>
+        <div class="field" id="tapField" hidden>
+          <label for="pllTap">PLL 抽头</label>
+          <select id="pllTap"></select>
+        </div>
+        <div class="field">
+          <label>精度 / 占空比约束</label>
+          <label class="check"><input id="evenOnly" type="checkbox">仅接受 50% 占空比 MCO 分频</label>
+        </div>
+        <div class="field">
+          <label>ADS1230 校验（可选）</label>
+          <label class="check"><input id="adsCheck" type="checkbox" checked>按 10SPS / ±1Hz 陷波判定</label>
+        </div>
+        <div class="field">
+          <label for="sysclk">SYSCLK（MHz，仅时钟树显示）</label>
+          <input id="sysclk" type="number" value="240" step="0.001" min="0" inputmode="decimal">
+        </div>
+        <div class="field">
+          <label for="ahbdiv">AHB 分频（HPRE）</label>
+          <input id="ahbdiv" type="number" value="2" step="1" min="1" inputmode="numeric">
+        </div>
+        <div class="field">
+          <label for="apbdiv">APB 分频（PPRE）</label>
+          <input id="apbdiv" type="number" value="2" step="1" min="1" inputmode="numeric">
+        </div>
+        <div class="field" id="customVcoWrap" hidden>
+          <label>自定义 VCO 范围（MHz）</label>
+          <div class="dual">
+            <input id="cvcoMin" type="number" value="192" step="1" inputmode="decimal" aria-label="VCO 下限">
+            <input id="cvcoMax" type="number" value="836" step="1" inputmode="decimal" aria-label="VCO 上限">
+          </div>
+        </div>
+      </div>
+      <div class="cons" id="consBox"></div>
+      <div class="hint">这些选项通常保持默认即可。想改用 MCO2、源直通，或只接受 50% 占空比时再打开。</div>
+    </details>
   </section>
 
-  <section class="panel">
-    <h2>最佳方案 <span id="cost" class="head-meta"></span></h2>
+  <section class="panel recommend-panel">
+    <h2><span>2 · 推荐方案</span><span id="cost" class="head-meta"></span></h2>
+    <div class="nudge-lead">
+      <span class="default-pill" id="defaultPill">默认推荐</span>
+      <span class="plain-why" id="plainWhy">正在计算…</span>
+    </div>
     <div class="hero">
       <div>
-        <div class="hero-label">MCO 输出</div>
+        <div class="hero-label">MCO 实际输出</div>
         <div class="hero-value" id="bestOut">—<span class="u">MHz</span></div>
         <div class="hero-sub" id="bestSub">等待求解</div>
       </div>
       <div class="metrics">
-        <div class="metric"><span>相对误差</span><strong id="bestErr">—</strong></div>
+        <div class="metric"><span>频率误差</span><strong id="bestErr">—</strong></div>
         <div class="metric"><span>PLL 参考输入</span><strong id="bestRef">—</strong></div>
         <div class="metric"><span>VCO / 档位</span><strong id="bestVco">—</strong></div>
         <div class="metric"><span>CPU 主频潜力</span><strong id="bestCpu">—</strong></div>
@@ -349,14 +444,22 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
     </div>
     <div class="chips" id="bestChips"></div>
     <div class="verdict" id="verdict">—</div>
+    <div class="action-row">
+      <button class="primary big" id="copyMainBtn" type="button">采用推荐配置 · 复制</button>
+      <span class="action-note" id="actionNote">复制后可直接按参数配置 RCC / MCO 寄存器。</span>
+    </div>
+
+    <h3 class="subhead">想换一换？把几种取舍摆在一起</h3>
+    <p class="subnote">不用自己翻 200 行表格：默认卡最稳；如果更在意 CPU 主频，可以直接点后面的替代卡，下面的时钟树和复制按钮会跟着变。</p>
+    <div class="nudge-cards" id="nudgeCards"></div>
   </section>
 
   <section class="panel">
-    <h2>时钟树 <span id="chainMeta" class="head-meta"></span></h2>
+    <h2><span>3 · 它是怎么接的</span><span id="chainMeta" class="head-meta"></span></h2>
     <div class="tree-legend">
       <span><i class="lg lg-on"></i>高亮 = 当前选中方案的 MCO 路径</span>
       <span><i class="lg lg-main"></i>灰蓝 = 仅展示的主时钟链</span>
-      <span>点击候选表任意一行可切换高亮路径</span>
+      <span>点上面的替代卡或下方候选表可切换路径</span>
     </div>
     <div class="tree-wrap">
       <svg id="clockTree" class="tree" viewBox="0 0 1180 230" role="img" aria-label="主时钟链与 MCO 支路时钟树"></svg>
@@ -364,53 +467,62 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
     <div class="hint" id="chainNote">PLL 输出抽头与 MCO 预分频均由求解器枚举；主时钟链不参与本次 MCO 求解。</div>
   </section>
 
-  <section class="panel">
-    <h2>候选方案 <span id="countText" class="head-meta"></span></h2>
-    <div class="tier-bar" id="tierBar" role="group" aria-label="按频率精度档分类"></div>
-    <div class="table-wrap">
-      <table id="resultTable">
-        <thead>
-          <tr>
-            <th>#</th><th>路径 / 抽头</th><th>预分频</th><th>M</th><th>Ref<br>MHz</th><th>档位</th>
-            <th>N</th><th>VCO<br>MHz</th><th>CPU 主频<br>MHz</th><th>PLL÷</th><th>Post÷</th><th>PLL Out<br>MHz</th>
-            <th>MCO÷</th><th>输出<br>MHz</th><th>误差<br>ppm</th><th>占空比 / 备注</th>
-          </tr>
-        </thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>
-    <div class="empty" id="emptyState" hidden></div>
-    <div class="hint">按频率精度档分类（精确匹配 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）；同一精度档内优先 CPU 主频潜力更高的方案，同类分频组合自动折叠为一行，点“展开其余”查看等价分频。点击任意一行可选中该方案（用于复制配置）；CSV 导出最多 200 条。</div>
+  <section class="panel fold-panel">
+    <details class="adv" id="expertBox">
+      <summary>专家查看：全部候选方案（按频率精度档分类，相似分频组合自动折叠）</summary>
+      <h2 class="details-title">候选方案 <span id="countText" class="head-meta"></span></h2>
+      <div class="tier-bar" id="tierBar" role="group" aria-label="按频率精度档分类"></div>
+      <div class="table-wrap">
+        <table id="resultTable">
+          <thead>
+            <tr>
+              <th>#</th><th>路径 / 抽头</th><th>预分频</th><th>M</th><th>Ref<br>MHz</th><th>档位</th>
+              <th>N</th><th>VCO<br>MHz</th><th>CPU 主频<br>MHz</th><th>PLL÷</th><th>Post÷</th><th>PLL Out<br>MHz</th>
+              <th>MCO÷</th><th>输出<br>MHz</th><th>误差<br>ppm</th><th>占空比 / 备注</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="emptyState" hidden></div>
+      <div class="hint">按频率精度档分类（精确匹配 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）；同一精度档内优先 CPU 主频潜力更高的方案，同类分频组合自动折叠为一行，点“展开其余”查看等价分频。点击任意一行会同步到上方推荐方案；CSV 导出最多 200 条。</div>
+    </details>
   </section>
 
-  <section class="panel">
-    <h2>系列约束与依据 <span id="profileConf" class="head-meta"></span></h2>
-    <div class="proof" id="profileNote">—</div>
-    <div class="table-wrap">
-      <table id="libTable">
-        <thead>
-          <tr>
-            <th>系列 / 型号</th><th>MCO</th><th>PLL Ref</th><th>VCO 频段</th><th>M / N</th>
-            <th>PLL 抽头（分频 / 输出上限）</th><th>MCO 分频</th><th>MCO 上限</th><th>依据</th><th>置信</th>
-          </tr>
-        </thead>
-        <tbody id="libRows"></tbody>
-      </table>
-    </div>
-    <div class="hint">置信：<span class="v-ok">已核实</span> = 已对照 ST 参考手册 / 数据手册 / 官方 HAL 或 CMSIS 头文件；<span class="v-chk">需复核</span> = 仍有子型号或电压档差异，打样前请对照具体型号 RM/DS。</div>
+  <section class="panel fold-panel">
+    <details class="adv" id="refBox">
+      <summary>各系列约束与依据 <span id="profileConf" class="head-meta"></span></summary>
+      <div class="proof" id="profileNote">—</div>
+      <div class="table-wrap">
+        <table id="libTable">
+          <thead>
+            <tr>
+              <th>系列 / 型号</th><th>MCO</th><th>PLL Ref</th><th>VCO 频段</th><th>M / N</th>
+              <th>PLL 抽头（分频 / 输出上限）</th><th>MCO 分频</th><th>MCO 上限</th><th>依据</th><th>置信</th>
+            </tr>
+          </thead>
+          <tbody id="libRows"></tbody>
+        </table>
+      </div>
+      <div class="hint">置信：<span class="v-ok">已核实</span> = 已对照 ST 参考手册 / 数据手册 / 官方 HAL 或 CMSIS 头文件；<span class="v-chk">需复核</span> = 仍有子型号或电压档差异，打样前请对照具体型号 RM/DS。</div>
+    </details>
   </section>
 
-  <section class="panel notes">
-    <h2>建模说明</h2>
-    <ul>
-      <li><b>核心修正（相对旧版 v8）</b>：F4 / F7 的 MCO 预分频只有 /1…/5（旧版的 /6.33、/7.75、/16 并非 MCO 分频）；L4 / L4+ / G4 / WB / L5 的 MCO 分频只有 /1,/2,/4,/8,/16；L4 / L4+ / G4 的 MCO 源是主 PLL 的 <b>R 输出</b>（PLLR 仅 /2,/4,/6,/8），不是 PLLP；G0 / G0B1 的 PLLR/PLLQ 分频为 2–8 连续整数，G0B1 的 MCOPRE 为 4 bit（可到 /1024）。</li>
-      <li><b>H5 / H7 抽头修正</b>：MCO1 的 PLL 源是 <b>PLL1Q</b>（Q 为 1–128），不是 PLLP；MCO2 可选 PLL1P 或 PLL2P。H7 的 PLL1P 必须为偶数 2–128（H723/H733 允许 1），PLL2P 不要求偶数；PLL 输出上限不再误用 VCO 上限（H743 按 480 MHz、H723/H7RS 按 550 MHz 档）。</li>
-      <li><b>F1</b>：没有 DIVM/DIVN/DIVP，只有 PLL 输入 ÷1/÷2、倍频 ×2…×16；MCO 选 PLL 时固定再 ÷2，MCO 本身无预分频。</li>
-      <li><b>路径分离</b>：选择“经 PLL”时只枚举 PLL 路径，选择“源直通”时只枚举直通；不会再在经 PLL 的结果里混入直通方案。</li>
-      <li><b>新增系列</b>：U5（PLL1R 输出、MCO 分频 /1,/2,/4,/8,/16、VCO 128–544 MHz）、L5、C0（无 PLL，仅直通，MCO 分频 /1…/128）、G0B1/G0C1 双 MCO，以及 WB / WL 拆分（WL 的 MCO 可选 PLLRCLK/PLLPCLK/PLLQCLK）。</li>
-      <li><b>未建模</b>：小数分频（fractional PLL）、PLLI2S / PLLSAI / PLL2 / PLL3 的完整系统时钟树、MCO 引脚复用与 GPIO 速度、具体封装的 AF 映射、VOS 电压档对 PLL 上限的影响。结果用于方案筛选，落地前请按对应型号 RM/DS 复核。</li>
-    </ul>
-    <p class="foot">数据来源与逐项核对记录见仓库 <code>docs/VERIFICATION.md</code>；许可证 MIT。</p>
+  <section class="panel notes fold-panel">
+    <details class="adv" id="notesBox">
+      <summary>建模说明与已知边界</summary>
+      <div class="notes-body">
+        <ul>
+          <li><b>核心修正（相对旧版 v8）</b>：F4 / F7 的 MCO 预分频只有 /1…/5（旧版的 /6.33、/7.75、/16 并非 MCO 分频）；L4 / L4+ / G4 / WB / L5 的 MCO 分频只有 /1,/2,/4,/8,/16；L4 / L4+ / G4 的 MCO 源是主 PLL 的 <b>R 输出</b>（PLLR 仅 /2,/4,/6,/8），不是 PLLP；G0 / G0B1 的 PLLR/PLLQ 分频为 2–8 连续整数，G0B1 的 MCOPRE 为 4 bit（可到 /1024）。</li>
+          <li><b>H5 / H7 抽头修正</b>：MCO1 的 PLL 源是 <b>PLL1Q</b>（Q 为 1–128），不是 PLLP；MCO2 可选 PLL1P 或 PLL2P。H7 的 PLL1P 必须为偶数 2–128（H723/H733 允许 1），PLL2P 不要求偶数；PLL 输出上限不再误用 VCO 上限（H743 按 480 MHz、H723/H7RS 按 550 MHz 档）。</li>
+          <li><b>F1</b>：没有 DIVM/DIVN/DIVP，只有 PLL 输入 ÷1/÷2、倍频 ×2…×16；MCO 选 PLL 时固定再 ÷2，MCO 本身无预分频。</li>
+          <li><b>路径分离</b>：选择“经 PLL”时只枚举 PLL 路径，选择“源直通”时只枚举直通；不会再在经 PLL 的结果里混入直通方案。</li>
+          <li><b>新增系列</b>：U5（PLL1R 输出、MCO 分频 /1,/2,/4,/8,/16、VCO 128–544 MHz）、L5、C0（无 PLL，仅直通，MCO 分频 /1…/128）、G0B1/G0C1 双 MCO，以及 WB / WL 拆分（WB 仅 PLLRCLK，WL 可选 PLLRCLK / PLLPCLK / PLLQCLK）。</li>
+          <li><b>未建模</b>：小数分频（fractional PLL）、PLLI2S / PLLSAI / PLL2 / PLL3 的完整系统时钟树、MCO 引脚复用与 GPIO 速度、具体封装的 AF 映射、VOS 电压档对 PLL 上限的影响。结果用于方案筛选，落地前请按对应型号 RM/DS 复核。</li>
+        </ul>
+        <p class="foot">数据来源与逐项核对记录见仓库 <code>docs/VERIFICATION.md</code>；许可证 MIT。</p>
+      </div>
+    </details>
   </section>
 
 </div>
@@ -1507,7 +1619,31 @@ const state = {
   pin: null,
   target: 0,
   srcF: 0,
-  tierFilter: 'all'
+  tierFilter: 'all',
+  preset: 'ads1230'
+};
+
+const PRESETS = {
+  ads1230: {
+    target: 4.9152,
+    ads: true,
+    note: 'ADS1230 用 4.9152 MHz 主时钟时，10 SPS 采样率与 50/60 Hz 陷波最准确。'
+  },
+  audio: {
+    target: 12.288,
+    ads: false,
+    note: '12.288 MHz 是音频采样常用主时钟（48 kHz 的整数倍），按这个目标来找即可。'
+  },
+  std8: {
+    target: 8,
+    ads: false,
+    note: '8 MHz 适合普通 MCU 外设 / 调试时钟；如果只是要一个稳妥的方波，用这个最简单。'
+  },
+  custom: {
+    target: null,
+    ads: false,
+    note: '在“想让 MCO 输出多少 MHz？”里直接填你的目标频率即可。'
+  }
 };
 
 let solveTimer = 0;
@@ -1554,8 +1690,46 @@ function init() {
   fillPins('MCO1');
   renderLibrary();
   bindEvents();
+  bindPresets();
   syncUi();
   solve();
+}
+
+function setActivePreset(id) {
+  state.preset = id;
+  for (const btn of document.querySelectorAll('#presetRow .preset')) {
+    btn.classList.toggle('active', btn.dataset.preset === id);
+  }
+  const pr = PRESETS[id];
+  if ($('presetNote') && pr) $('presetNote').textContent = pr.note;
+}
+
+function bindPresets() {
+  for (const btn of document.querySelectorAll('#presetRow .preset')) {
+    btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
+  }
+}
+
+function applyPreset(id) {
+  const pr = PRESETS[id];
+  if (!pr) return;
+  setActivePreset(id);
+  if (pr.target != null) $('ftarget').value = pr.target;
+  $('adsCheck').checked = !!pr.ads;
+  if (id === 'custom') {
+    $('ftarget').focus();
+    if ($('ftarget').select) $('ftarget').select();
+  }
+  solve();
+}
+
+function markCustomPresetIfNeeded() {
+  const pr = PRESETS[state.preset];
+  if (!pr || pr.target == null) return;
+  if (Math.abs(Number($('ftarget').value) - pr.target) > 1e-9) {
+    setActivePreset('custom');
+    if ($('adsCheck').checked) $('adsCheck').checked = false;
+  }
 }
 
 function fillPins(preferredId) {
@@ -1589,10 +1763,14 @@ function syncUi() {
     pllOpt.disabled = false;
   }
   const path = currentPath();
-  $('srcLabel').textContent = path === 'pll' ? 'PLL 输入源频率（MHz）' : '直通源频率（MHz）';
+  $('srcLabel').textContent = path === 'pll' ? '板上时钟源是多少 MHz？' : '直通到 MCO 的时钟频率（MHz）';
   $('inputHint').textContent = path === 'pll'
-    ? '填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；求解器会枚举前置分频 / PLLM，把参考输入压进该档合法范围。'
+    ? '填进入 PLL 前的源频率（HSE / HSI / CSI 等标称值）；求解器会自动选好前置分频、PLLM/PLLN/PLL 抽头和 MCO 分频。'
     : '填直接送入 MCO 的时钟频率（如 SYSCLK / HSE / HSI / MSI）；求解器只枚举当前引脚的 MCO 预分频。';
+  if ($('mcuHelp')) {
+    $('mcuHelp').textContent = `${p.group} · 已内置 ${p.pins.length} 个 MCO 引脚` +
+      (p.cpuMax ? `，CPU 最高 ${p.cpuMax} MHz` : '') + '；不确定就保留默认。';
+  }
 
   $('customVcoWrap').hidden = p.id !== 'custom';
   updateTapOptions();
@@ -1788,10 +1966,107 @@ function solve() {
 
   renderBest(p, pin, res.candidates[0], inp.target);
   renderTable(p, pin, res.candidates, inp.target, keptForUi);
+  renderNudgeCards(p, pin, res.candidates);
   renderChain(res.candidates[state.selectedIndex], p, pin, inp);
 }
 
+function accuracyPlain(ppm) {
+  const a = Math.abs(ppm);
+  if (a < 0.05) return '频率刚刚好命中目标';
+  if (a <= 100) return `频率误差只有 ${a.toFixed(1)} ppm（约 ${(a / 1e4).toFixed(4)}%），几乎可以当成命中`;
+  if (a <= 1000) return `频率误差 ${a.toFixed(1)} ppm（约 ${(a / 1e4).toFixed(3)}%），通常够用`;
+  if (a <= 16000) return `频率误差约 ${(a / 1e4).toFixed(2)}%，在 ±1.6% 内，精度要求不高时可用`;
+  return `频率偏差约 ${(a / 1e4).toFixed(2)}%，超出了 ±1.6%，建议换输入源或放宽目标`;
+}
+
+function plainWhy(b, p) {
+  if (b.direct) {
+    return `${accuracyPlain(b.ppm)}：不经过 PLL，把输入时钟直接 ÷${divText(b.k)}，得到 ${formatFreq(b.out, 6)} MHz。`;
+  }
+  const pre = b.preDiv !== 1 ? `先把输入 ÷${b.preDiv}，再` : '';
+  const cpu = b.cpuFreq != null
+    ? `同时 CPU 主频可以做到 ${formatFreq(b.cpuFreq, 3)} MHz` +
+      (p && p.cpuMax ? `（芯片上限 ${p.cpuMax} MHz，不会超频）` : '') + '。'
+    : 'CPU 主频潜力暂无可用的估算上限。';
+  return `${accuracyPlain(b.ppm)}：${pre}把 PLL 调到 VCO ${formatFreq(b.vco, 3)} MHz，经 ${b.tapLabel} ÷${divText(b.p)} 得到 ${formatFreq(b.po, 4)} MHz，再 ÷${divText(b.k)} 输出 ${formatFreq(b.out, 6)} MHz。${cpu}`;
+}
+
+const NUDGE_ROLES = {
+  exact: ['最稳', '完全命中目标频率'],
+  near: ['高精度替代', '误差 ≤ ±0.01%，精度几乎不损失'],
+  usable: ['CPU 更高', '误差 ≤ ±0.1%，换取更高 CPU 主频'],
+  coarse: ['更宽松', '误差 ≤ ±1.6%，只对精度要求低时选'],
+  far: ['偏差较大', '不建议优先使用']
+};
+
+function renderNudgeCards(p, pin, candidates) {
+  const box = $('nudgeCards');
+  if (!box) return;
+  box.textContent = '';
+  const seen = new Set();
+  const picks = [];
+  for (let i = 0; i < candidates.length && picks.length < 3; i++) {
+    const t = accuracyTierInfo(candidates[i].ppm).id;
+    if (t === 'far' || seen.has(t)) continue;
+    seen.add(t);
+    picks.push(i);
+  }
+  if (!picks.length && candidates.length) picks.push(0);
+
+  for (const idx of picks) {
+    const c = candidates[idx];
+    const tier = accuracyTierInfo(c.ppm);
+    const role = NUDGE_ROLES[tier.id] || [tier.label, tier.desc];
+    const isDefault = idx === 0;
+    const active = idx === state.selectedIndex;
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'nudge-card' + (isDefault ? ' default-card' : '') + (active ? ' active' : '');
+    card.dataset.idx = String(idx);
+    const cpuText = c.cpuFreq != null
+      ? `CPU ${formatFreq(c.cpuFreq, 1)} MHz${p && p.cpuMax ? ` / 上限 ${p.cpuMax} MHz` : ''}`
+      : 'CPU 潜力 —';
+    let extra = `占空比 ${dutyText(c.k)}`;
+    if ($('adsCheck') && $('adsCheck').checked) {
+      const a = checkAds1230(c.out);
+      extra += a.pass ? ' · ADS1230 ✓' : ' · ADS1230 超 ±1Hz';
+    }
+    card.innerHTML =
+      `<span class="nc-role">${isDefault ? '默认推荐 · ' : ''}${esc(role[0])}</span>` +
+      `<span class="nc-freq">${esc(formatFreq(c.out, 6))}<small>MHz</small></span>` +
+      `<span class="nc-acc">${esc(tier.label)} · ${esc(tier.id === 'exact' ? '0 ppm（刚刚好）' : signed(c.ppm, 1) + ' ppm')}</span>` +
+      `<span class="nc-cpu">${esc(cpuText)}</span>` +
+      `<span class="nc-desc">${esc(role[1])} · ${esc(extra)}</span>` +
+      `<span class="nc-cta">${active ? '当前选择 ✓' : '选这个'}</span>`;
+    card.addEventListener('click', () => selectRow(idx));
+    box.appendChild(card);
+  }
+  updateNudgeSelection();
+}
+
+function updateNudgeSelection() {
+  for (const card of document.querySelectorAll('#nudgeCards .nudge-card')) {
+    const idx = Number(card.dataset.idx);
+    const active = idx === state.selectedIndex;
+    card.classList.toggle('active', active);
+    const cta = card.querySelector('.nc-cta');
+    if (cta) cta.textContent = active ? '当前选择 ✓' : '选这个';
+  }
+}
+
 function renderBest(p, pin, b, target) {
+  const tier = accuracyTierInfo(b.ppm);
+  const isDefault = state.selectedIndex === 0;
+  if ($('defaultPill')) {
+    $('defaultPill').textContent = isDefault ? `已帮你选好默认方案 · ${tier.label}` : `你选择了替代方案 · ${tier.label}`;
+  }
+  if ($('plainWhy')) $('plainWhy').textContent = plainWhy(b, p);
+  if ($('copyMainBtn')) $('copyMainBtn').textContent = isDefault ? '采用推荐配置 · 复制' : '采用当前方案 · 复制';
+  if ($('actionNote')) {
+    $('actionNote').textContent = isDefault
+      ? '默认推荐已选好；复制后可直接按参数配置 RCC / MCO 寄存器。'
+      : '当前选的是替代方案；复制按钮会复制这一组参数。';
+  }
   $('bestOut').innerHTML = `${formatFreq(b.out, 6)}<span class="u">MHz</span>`;
   if (b.direct) {
     $('bestSub').textContent = `源直通：${formatFreq(state.srcF, 4)} MHz ÷ ${divText(b.k)} = ${formatFreq(b.out, 6)} MHz`;
@@ -2033,7 +2308,10 @@ function selectRow(idx) {
     tr.classList.toggle('selected', Number(tr.dataset.index) === idx);
   }
   const inp = readInputs();
-  renderChain(res.candidates[idx], state.profile, state.pin, inp);
+  const cand = res.candidates[idx];
+  if (state.profile && state.pin) renderBest(state.profile, state.pin, cand, inp.target);
+  renderChain(cand, state.profile, state.pin, inp);
+  updateNudgeSelection();
 }
 
 function showEmpty(msg, p, pin) {
@@ -2051,6 +2329,11 @@ function showEmpty(msg, p, pin) {
   if ($('bestCpu')) $('bestCpu').textContent = '—';
   $('bestChips').textContent = '';
   if ($('tierBar')) $('tierBar').textContent = '';
+  if ($('nudgeCards')) $('nudgeCards').textContent = '';
+  if ($('plainWhy')) $('plainWhy').textContent = msg;
+  if ($('defaultPill')) $('defaultPill').textContent = '暂无方案';
+  if ($('copyMainBtn')) $('copyMainBtn').textContent = '暂无可用方案 · 复制';
+  if ($('actionNote')) $('actionNote').textContent = '请先调整源频率 / 目标频率，或换一个芯片系列。';
   const v = $('verdict');
   v.className = 'verdict warn';
   v.textContent = msg;
@@ -2252,7 +2535,8 @@ function configText() {
 async function copyConfig() {
   const txt = configText();
   if (!txt) return;
-  const btn = $('copyBtn');
+  const btns = [$('copyBtn'), $('copyMainBtn')].filter(Boolean);
+  const olds = btns.map((b) => b.textContent);
   try {
     if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(txt);
     else {
@@ -2265,12 +2549,11 @@ async function copyConfig() {
       document.execCommand('copy');
       ta.remove();
     }
-    const old = btn.textContent;
-    btn.textContent = '已复制 ✓';
-    setTimeout(() => { btn.textContent = old; }, 1400);
+    btns.forEach((b) => { b.textContent = '已复制 ✓'; });
+    setTimeout(() => { btns.forEach((b, i) => { b.textContent = olds[i]; }); }, 1400);
   } catch (e) {
-    btn.textContent = '复制失败';
-    setTimeout(() => { btn.textContent = '复制选中配置'; }, 1400);
+    btns.forEach((b) => { b.textContent = '复制失败'; });
+    setTimeout(() => { btns.forEach((b, i) => { b.textContent = olds[i]; }); }, 1400);
   }
 }
 
@@ -2341,12 +2624,14 @@ function bindEvents() {
 
   for (const id of ['src', 'ftarget', 'sysclk', 'ahbdiv', 'apbdiv', 'cvcoMin', 'cvcoMax']) {
     $(id).addEventListener('input', () => {
+      if (id === 'ftarget') markCustomPresetIfNeeded();
       clearTimeout(solveTimer);
       solveTimer = setTimeout(solve, 120);
     });
   }
   $('solveBtn').addEventListener('click', solve);
   $('copyBtn').addEventListener('click', copyConfig);
+  if ($('copyMainBtn')) $('copyMainBtn').addEventListener('click', copyConfig);
   $('csvBtn').addEventListener('click', exportCsv);
 }
 
