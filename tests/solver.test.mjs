@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PROFILES, findProfile, findPin, POW2_16 } from '../src/profiles.js';
-import { solveCandidates, validateCandidate, checkAds1230, isEvenDuty } from '../src/solver.js';
+import { solveCandidates, validateCandidate, checkAds1230, isEvenDuty, ACCURACY_TIERS, accuracyTier, accuracyTierInfo, similarGroupKey } from '../src/solver.js';
 
 const solve = (id, pinId, opts = {}) => {
   const p = findProfile(id);
@@ -343,22 +343,71 @@ test('same MCO error ranks higher CPU potential first without exceeding CPU max'
   const dr = solve('f4', 'MCO1', { path: 'direct', srcF: 8, target: 4 });
   assert.ok(dr.res.candidates.every((c) => c.cpuFreq == null));
 
-  // Ordering invariant: error ascending first; within equal error, CPU potential descending (null last).
+  // Ordering invariant: accuracy class ascending first; within the same class CPU potential descending,
+  // then MCO error ascending (null CPU last).
   for (const [id, pin, srcF, target] of [
     ['l4', 'MCO1', 16, 5], ['h743', 'MCO1', 12, 4.9152], ['h5', 'MCO2', 12, 4.9152], ['u5', 'MCO1', 16, 4.9152]
   ]) {
-    const r = solve(id, pin, { path: 'pll', srcF, target, limit: 100 });
+    const r = solve(id, pin, { path: 'pll', srcF, target, limit: 200 });
     const tol = Math.max(1e-12, target * 1e-12);
     for (let i = 0; i + 1 < r.res.candidates.length; i++) {
       const a = r.res.candidates[i];
       const b = r.res.candidates[i + 1];
-      if (Math.abs(a.err - b.err) > tol) {
-        assert.ok(a.err < b.err, `${id} error ordering broken at ${i}`);
-      } else {
+      const ta = accuracyTier(a.ppm);
+      const tb = accuracyTier(b.ppm);
+      assert.ok(ta <= tb, `${id} accuracy class ordering broken at ${i}: ${ta} > ${tb}`);
+      if (ta === tb) {
         const ca = a.cpuFreq == null ? -1 : a.cpuFreq;
         const cb = b.cpuFreq == null ? -1 : b.cpuFreq;
         assert.ok(ca >= cb - 1e-9, `${id} CPU ordering broken at ${i}: ${ca} < ${cb}`);
+        if (Math.abs(ca - cb) <= 1e-9 && Math.abs(a.err - b.err) > tol) {
+          assert.ok(a.err < b.err, `${id} error tie-break ordering broken at ${i}`);
+        }
       }
     }
   }
+});
+
+test('accuracy tiers classify near matches instead of requiring exact frequency only', () => {
+  assert.deepEqual(ACCURACY_TIERS.map((t) => t.id), ['exact', 'near', 'usable', 'coarse', 'far']);
+  assert.equal(accuracyTierInfo(0).id, 'exact');
+  assert.equal(accuracyTierInfo(0.01).id, 'exact');
+  assert.equal(accuracyTierInfo(0.06).id, 'near');
+  assert.equal(accuracyTierInfo(11).id, 'near');
+  assert.equal(accuracyTierInfo(100).id, 'near');
+  assert.equal(accuracyTierInfo(100.1).id, 'usable');
+  assert.equal(accuracyTierInfo(1000).id, 'usable');
+  assert.equal(accuracyTierInfo(16000).id, 'coarse');
+  assert.equal(accuracyTierInfo(16000.1).id, 'far');
+
+  // H743 MCO1 target 4.9152 has exact candidates and many near/usable candidates;
+  // top of each tier is the highest CPU in that tier, not necessarily the smallest ppm after exact.
+  const h7 = solve('h743', 'MCO1', { path: 'pll', srcF: 12, target: 4.9152, limit: 200 });
+  const tiers = [...new Set(h7.res.candidates.map((c) => accuracyTierInfo(c.ppm).id))];
+  assert.ok(tiers.includes('exact'));
+  assert.ok(tiers.includes('near'));
+  assert.equal(tiers[0], 'exact');
+  const near = h7.res.candidates.filter((c) => accuracyTierInfo(c.ppm).id === 'near');
+  if (near.length > 1) {
+    for (let i = 0; i + 1 < near.length; i++) {
+      assert.ok((near[i].cpuFreq ?? -1) >= (near[i + 1].cpuFreq ?? -1) - 1e-9);
+    }
+    assert.ok(Math.abs(near[0].err) >= Math.min(...near.map((c) => c.err)) - 1e-12);
+  }
+});
+
+test('similar plan grouping folds equivalent divider combinations', () => {
+  const a = { direct: false, tapKey: 'pll1q', k: 2, ppm: 298.4, cpuFreq: 413, out: 4.916667 };
+  const b = { ...a, k: 4 };
+  const odd = { ...a, k: 3 };
+  const lowerCpu = { ...a, cpuFreq: 412 };
+  const otherOut = { ...a, ppm: -186, out: 4.914286 };
+  assert.equal(similarGroupKey(a), similarGroupKey(b));
+  assert.notEqual(similarGroupKey(a), similarGroupKey(odd));
+  assert.notEqual(similarGroupKey(a), similarGroupKey(lowerCpu));
+  assert.notEqual(similarGroupKey(a), similarGroupKey(otherOut));
+
+  const h7 = solve('h743', 'MCO1', { path: 'pll', srcF: 12, target: 4.9152, limit: 200 });
+  const keys = new Set(h7.res.candidates.map(similarGroupKey));
+  assert.ok(keys.size < h7.res.candidates.length, 'expected some equivalent divider combinations to be folded');
 });

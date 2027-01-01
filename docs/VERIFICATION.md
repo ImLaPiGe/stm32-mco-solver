@@ -90,11 +90,26 @@ CMSIS 头文件示例：`STMicroelectronics/cmsis-device-g0` 的 `Include/stm32g
 - U5 PLL1R 1–128 连续与 MCO 分频 `/1,/2,/4,/8,/16`。
 - 直通与 PLL 路径不混排；`evenOnly` 过滤奇数 MCO 分频；自定义 VCO 范围生效；ADS1230 4.9152 MHz 校验。
 - 所有内置 profile 在每个引脚、PLL 路径下返回的候选均通过 `validateCandidate`。
-- CPU 主频潜力排序：同一 MCO 误差下按 CPU 潜力降序；各 profile 结果不超过 `cpuMax`；H743/H5 的 MCO1（PLL1Q）共享 VCO 的 CPU 抽头计算、H5/H7 的 MCO2（PLL2P）独立 PLL1 上限、L4 多档 MCO 分频选最高 CPU、U5/F1/自定义/直通边界。
+- CPU 主频潜力排序：同一精度档内按 CPU 潜力降序、同 CPU 再按误差升序；各 profile 结果不超过 `cpuMax`；H743/H5 的 MCO1（PLL1Q）共享 VCO 的 CPU 抽头计算、H5/H7 的 MCO2（PLL2P）独立 PLL1 上限、L4 多档 MCO 分频选最高 CPU、U5/F1/自定义/直通边界。
+- 频率精度分类与相似方案折叠：`ACCURACY_TIERS` 边界（0.01/0.06/100/1000/16000 ppm）；H743 MCO1 同时存在精确/高精度近似/可用近似档；同档内 CPU 优先于更小 ppm；等价 P/K 分频组合生成相同 `similarGroupKey`，奇数占空比/不同 CPU/不同输出不会误合并。
 
-## 5. CPU 主频排序（2027-01-01 新增）
+## 5. CPU 主频排序与频率精度分类（2027-01-01 新增）
 
-排序键顺序：MCO 绝对误差（ppm 容差内视为相同）→ **CPU 主频潜力降序（null 最后）** → 占空比 50% → 直通优先 → ref 更接近 preferRef → VCO 更低 → PLL 分频更小 → MCO 分频更小。
+排序键顺序：**频率精度档（精确匹配 → 高精度近似 → 可用近似 → 较宽近似 → 偏差较大）** → **档内 CPU 主频潜力降序（null 最后）** → MCO 绝对误差升序 → 占空比 50% → 直通优先 → ref 更接近 preferRef → VCO 更低 → PLL 分频更小 → MCO 分频更小。
+
+> 不要求方案一定完美命中目标频率：同一精度档内优先 CPU 主频潜力更高的方案，而不是把 ppm 最小的方案强行排在前面；各档数量与该档最高 CPU 显示在候选方案上方的分类按钮中，可切换筛选。
+
+精度档定义（`src/solver.js` 的 `ACCURACY_TIERS` / `accuracyTier`）：
+
+| 档位 | 判定（|ppm|） | 说明 |
+| --- | --- | --- |
+| 精确匹配 | ≤ 0.05 ppm | 浮点意义上的精确命中，显示 +0.0 ppm |
+| 高精度近似 | ≤ 100 ppm | 误差 ≤ ±0.01% |
+| 可用近似 | ≤ 1000 ppm | 误差 ≤ ±0.1% |
+| 较宽近似 | ≤ 16000 ppm | 误差 ≤ ±1.6%，ADS1230 校验可容忍范围附近 |
+| 偏差较大 | > 16000 ppm | 超出 ±1.6% |
+
+同类方案折叠（`similarGroupKey`）：同一精度档内，满足“相同 tapKey + 相同输出频率（按 ppm×100 取整）+ 相同占空比奇偶 + 相同 CPU 主频（0.001 MHz 取整）+ 相同路径”的等价分频组合折叠为一类，只显示首行，其余通过“展开其余 N 个”查看；例如 H743 MCO1 目标 4.9152 MHz 时 P/K 成比例缩放的多个组合（12×14、24×7、14×12 等）会归入同一类。该折叠只影响 UI 展示，不删除候选数据，CSV 仍导出前 200 条原始候选并新增 `accuracy_tier` 列。
 
 CPU 主频潜力 `cpuFreq` 的取值规则（`src/profiles.js` 的 `CPU_INFO` + `src/solver.js` 的 `estimateCpuFreq`）：
 

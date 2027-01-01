@@ -13,7 +13,7 @@
   <header class="hero-head">
     <div class="kicker">Open Source · STM32 Clock Tree Solver</div>
     <h1>STM32 MCO 时钟求解器</h1>
-    <p>按各系列真实的 <b>PLL 参考输入 / VCO 频段 / PLL 抽头分频 / MCO 预分频</b> 约束枚举，直接给出可落到寄存器的 MCO 输出频率与误差；同一 MCO 误差下自动优先 CPU 主频潜力更高且不超过芯片上限的方案。内置 F1 / F4 / F7 / L4 / L4+ / L5 / G0 / G0B / G4 / WB / WL / H5 / H7 / U5 / C0，并支持自定义档。</p>
+    <p>按各系列真实的 <b>PLL 参考输入 / VCO 频段 / PLL 抽头分频 / MCO 预分频</b> 约束枚举，直接给出可落到寄存器的 MCO 输出频率与误差；结果按频率精度档分类，同一档内优先 CPU 主频潜力更高且不超过芯片上限的方案，相似分频组合自动归类折叠。内置 F1 / F4 / F7 / L4 / L4+ / L5 / G0 / G0B / G4 / WB / WL / H5 / H7 / U5 / C0，并支持自定义档。</p>
   </header>
 
   <section class="panel">
@@ -118,6 +118,7 @@
 
   <section class="panel">
     <h2>候选方案 <span id="countText" class="head-meta"></span></h2>
+    <div class="tier-bar" id="tierBar" role="group" aria-label="按频率精度档分类"></div>
     <div class="table-wrap">
       <table id="resultTable">
         <thead>
@@ -131,7 +132,7 @@
       </table>
     </div>
     <div class="empty" id="emptyState" hidden></div>
-    <div class="hint">点击任意一行可选中该方案（用于复制配置）；表格显示前 50 条，CSV 导出最多 200 条。</div>
+    <div class="hint">按频率精度档分类（精确匹配 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）；同一精度档内优先 CPU 主频潜力更高的方案，同类分频组合自动折叠为一行，点“展开其余”查看等价分频。点击任意一行可选中该方案（用于复制配置）；CSV 导出最多 200 条。</div>
   </section>
 
   <section class="panel">

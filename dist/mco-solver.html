@@ -189,6 +189,27 @@ tbody tr { cursor: default; }
 #rows tr.top td { background: #eef9f6; }
 #rows tr.selected td { background: #e3f4ef; box-shadow: inset 0 1px 0 #bfe3d8, inset 0 -1px 0 #bfe3d8; }
 td.num, th.num { text-align: right; font-family: var(--mono); }
+.tier-bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.tier-btn {
+  padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff;
+  color: #41556a; font-size: 12px; font-weight: 650; cursor: pointer;
+}
+.tier-btn:hover:not(:disabled) { border-color: var(--accent-2); color: #075e50; }
+.tier-btn.active { background: var(--accent-soft); border-color: #8fd3c3; color: #075e50; }
+.tier-btn:disabled { opacity: .45; cursor: not-allowed; }
+#rows tr.group-row { cursor: default; }
+#rows tr.group-row td {
+  padding: 7px 10px; background: #f1f6fa; border-top: 1px solid var(--line);
+  white-space: normal; color: #2c4055; font-size: 12px;
+}
+#rows tr.group-row:hover td { background: #f1f6fa; }
+#rows tr.group-hidden { display: none; }
+.group-title { font-weight: 700; }
+.group-toggle {
+  margin-left: 10px; padding: 1px 8px; border: 1px solid #b9d7cf; border-radius: 999px;
+  background: #fff; color: #0a6b5a; font-size: 11.5px; cursor: pointer;
+}
+.group-toggle:hover { background: var(--accent-soft); }
 .t-good { color: var(--good); font-weight: 700; }
 .t-warn { color: var(--warn); font-weight: 700; }
 .t-bad { color: var(--bad); font-weight: 700; }
@@ -240,7 +261,7 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
   <header class="hero-head">
     <div class="kicker">Open Source · STM32 Clock Tree Solver</div>
     <h1>STM32 MCO 时钟求解器</h1>
-    <p>按各系列真实的 <b>PLL 参考输入 / VCO 频段 / PLL 抽头分频 / MCO 预分频</b> 约束枚举，直接给出可落到寄存器的 MCO 输出频率与误差；同一 MCO 误差下自动优先 CPU 主频潜力更高且不超过芯片上限的方案。内置 F1 / F4 / F7 / L4 / L4+ / L5 / G0 / G0B / G4 / WB / WL / H5 / H7 / U5 / C0，并支持自定义档。</p>
+    <p>按各系列真实的 <b>PLL 参考输入 / VCO 频段 / PLL 抽头分频 / MCO 预分频</b> 约束枚举，直接给出可落到寄存器的 MCO 输出频率与误差；结果按频率精度档分类，同一档内优先 CPU 主频潜力更高且不超过芯片上限的方案，相似分频组合自动归类折叠。内置 F1 / F4 / F7 / L4 / L4+ / L5 / G0 / G0B / G4 / WB / WL / H5 / H7 / U5 / C0，并支持自定义档。</p>
   </header>
 
   <section class="panel">
@@ -345,6 +366,7 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
 
   <section class="panel">
     <h2>候选方案 <span id="countText" class="head-meta"></span></h2>
+    <div class="tier-bar" id="tierBar" role="group" aria-label="按频率精度档分类"></div>
     <div class="table-wrap">
       <table id="resultTable">
         <thead>
@@ -358,7 +380,7 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
       </table>
     </div>
     <div class="empty" id="emptyState" hidden></div>
-    <div class="hint">点击任意一行可选中该方案（用于复制配置）；表格显示前 50 条，CSV 导出最多 200 条。</div>
+    <div class="hint">按频率精度档分类（精确匹配 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）；同一精度档内优先 CPU 主频潜力更高的方案，同类分频组合自动折叠为一行，点“展开其余”查看等价分频。点击任意一行可选中该方案（用于复制配置）；CSV 导出最多 200 条。</div>
   </section>
 
   <section class="panel">
@@ -1095,6 +1117,42 @@ function errClass(ppm) {
   return 't-bad';
 }
 
+/** Accuracy tiers: similar MCO accuracy classes are grouped, not treated as one strict exact-match list. */
+const ACCURACY_TIERS = [
+  { id: 'exact', label: '精确匹配', desc: '0 ppm', short: '0 ppm', maxPpm: 0.05 },
+  { id: 'near', label: '高精度近似', desc: '≤ ±100 ppm（±0.01%）', short: '±100 ppm', maxPpm: 100 },
+  { id: 'usable', label: '可用近似', desc: '≤ ±1000 ppm（±0.1%）', short: '±0.1%', maxPpm: 1000 },
+  { id: 'coarse', label: '较宽近似', desc: '≤ ±16000 ppm（±1.6%）', short: '±1.6%', maxPpm: 16000 },
+  { id: 'far', label: '偏差较大', desc: '> ±16000 ppm', short: '> ±1.6%', maxPpm: Infinity }
+];
+
+function accuracyTier(ppm) {
+  const a = Math.abs(Number(ppm) || 0);
+  for (let i = 0; i < ACCURACY_TIERS.length; i++) {
+    if (a <= ACCURACY_TIERS[i].maxPpm) return i;
+  }
+  return ACCURACY_TIERS.length - 1;
+}
+
+function accuracyTierInfo(ppm) {
+  return ACCURACY_TIERS[accuracyTier(ppm)];
+}
+
+/** Key for folding equivalent/similar MCO register combinations into one category. */
+function similarGroupKey(cand) {
+  const ppmKey = Math.round((Number(cand.ppm) || 0) * 100);
+  const cpuKey = cand.cpuFreq == null ? 'na' : Math.round(cand.cpuFreq * 1000);
+  return [
+    accuracyTier(cand.ppm),
+    cand.direct ? 'direct' : 'pll',
+    cand.tapKey,
+    isEvenDuty(cand.k) ? 'even' : 'odd',
+    ppmKey,
+    cpuKey,
+    Math.round((Number(cand.out) || 0) * 1e6)
+  ].join('|');
+}
+
 function formatFreq(x, digits = 6) {
   if (!Number.isFinite(x)) return '—';
   return x.toFixed(digits).replace(/\.?0+$/, '') || '0';
@@ -1198,11 +1256,16 @@ function estimateCpuFreq(profile, pin, cand, srcF) {
 function compareCandidates(target) {
   const tol = Math.max(1e-12, Math.abs(target) * 1e-12);
   return (a, b) => {
-    if (Math.abs(a.err - b.err) > tol) return a.err - b.err;
-    // 同一 MCO 误差下，CPU 主频潜力更高的方案优先（null 视为无潜力，排最后）。
+    // 先按频率精度档分类（精确 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）。
+    const ta = accuracyTier(a.ppm);
+    const tb = accuracyTier(b.ppm);
+    if (ta !== tb) return ta - tb;
+    // 同一精度档内不要求接近得更完美：CPU 主频潜力更高的方案优先（null 排最后）。
     const ca = a.cpuFreq == null ? -1 : a.cpuFreq;
     const cb = b.cpuFreq == null ? -1 : b.cpuFreq;
     if (Math.abs(ca - cb) > 1e-9) return cb - ca;
+    // CPU 相同再按误差更小、占空比、路径、参考输入、VCO、分频排序。
+    if (Math.abs(a.err - b.err) > tol) return a.err - b.err;
     if (a.dutyOk !== b.dutyOk) return a.dutyOk ? -1 : 1;
     if (a.direct !== b.direct) return a.direct ? -1 : 1;
     if (!a.direct && !b.direct) {
@@ -1443,7 +1506,8 @@ const state = {
   profile: null,
   pin: null,
   target: 0,
-  srcF: 0
+  srcF: 0,
+  tierFilter: 'all'
 };
 
 let solveTimer = 0;
@@ -1710,6 +1774,7 @@ function solve() {
   });
   state.result = res;
   state.selectedIndex = 0;
+  state.tierFilter = 'all';
 
   const keptForUi = 50;
   $('cost').textContent = `耗时 ${res.stats.ms.toFixed(0)} ms · 生成 ${res.stats.generated} 组` +
@@ -1723,7 +1788,6 @@ function solve() {
 
   renderBest(p, pin, res.candidates[0], inp.target);
   renderTable(p, pin, res.candidates, inp.target, keptForUi);
-  $('countText').textContent = `显示前 ${Math.min(keptForUi, res.candidates.length)} / ${res.candidates.length} 条（CSV 可导出最多 200 条）`;
   renderChain(res.candidates[state.selectedIndex], p, pin, inp);
 }
 
@@ -1752,8 +1816,9 @@ function renderBest(p, pin, b, target) {
   const box = $('bestChips');
   box.textContent = '';
   const chips = b.direct
-    ? [['路径', '源直通'], ['输入源', `${formatFreq(state.srcF, 4)} MHz`], ['MCO 分频', `÷${divText(b.k)}`], ['输出', `${formatFreq(b.out, 6)} MHz`]]
+    ? [['匹配档位', accuracyTierInfo(b.ppm).label], ['路径', '源直通'], ['输入源', `${formatFreq(state.srcF, 4)} MHz`], ['MCO 分频', `÷${divText(b.k)}`], ['输出', `${formatFreq(b.out, 6)} MHz`]]
     : [
+      ['匹配档位', accuracyTierInfo(b.ppm).label],
       ['路径', '经 PLL'],
       ['PLL 抽头', b.tapLabel],
       ['前置分频', b.preDiv === 1 ? '无' : `÷${b.preDiv}`],
@@ -1854,18 +1919,110 @@ function makeRow(cand, idx, target) {
   return tr;
 }
 
+function renderTierBar(candidates) {
+  const bar = $('tierBar');
+  if (!bar) return;
+  const counts = new Array(ACCURACY_TIERS.length).fill(0);
+  const bestCpu = new Array(ACCURACY_TIERS.length).fill(null);
+  for (const c of candidates) {
+    const ti = accuracyTier(c.ppm);
+    counts[ti]++;
+    if (c.cpuFreq != null && (bestCpu[ti] == null || c.cpuFreq > bestCpu[ti])) bestCpu[ti] = c.cpuFreq;
+  }
+  bar.textContent = '';
+  const addBtn = (id, label, count, desc, disabled) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tier-btn' + (state.tierFilter === id ? ' active' : '');
+    btn.textContent = label;
+    btn.title = desc;
+    btn.disabled = !!disabled;
+    btn.addEventListener('click', () => {
+      state.tierFilter = id;
+      renderTable(state.profile, state.pin, state.result ? state.result.candidates : [], state.target, 50);
+    });
+    bar.appendChild(btn);
+  };
+  addBtn('all', `全部 ${candidates.length}`, candidates.length, '显示所有精度档');
+  ACCURACY_TIERS.forEach((t, i) => {
+    const cpu = bestCpu[i] != null ? ` · 最高CPU ${formatFreq(bestCpu[i], 1)} MHz` : '';
+    addBtn(t.id, `${t.label} ${counts[i]}${cpu}`, counts[i], `${t.desc}；档内按 CPU 主频潜力降序`, counts[i] === 0);
+  });
+}
+
 function renderTable(p, pin, candidates, target, limit) {
   const tbody = $('rows');
   tbody.textContent = '';
   $('emptyState').hidden = true;
-  const shown = candidates.slice(0, limit);
-  shown.forEach((cand, idx) => {
-    const tr = makeRow(cand, idx, target);
-    if (idx === 0) tr.classList.add('top');
-    if (idx === state.selectedIndex) tr.classList.add('selected');
-    tr.addEventListener('click', () => selectRow(idx));
-    tbody.appendChild(tr);
-  });
+  renderTierBar(candidates);
+  const indexed = candidates.map((cand, idx) => ({ cand, idx }));
+  const filtered = indexed.filter(({ cand }) => state.tierFilter === 'all' || accuracyTierInfo(cand.ppm).id === state.tierFilter);
+  const shown = filtered.slice(0, limit);
+
+  // Fold similar register combinations (same accuracy class, output, tap, duty, CPU) into one category.
+  const groups = [];
+  for (const item of shown) {
+    const key = similarGroupKey(item.cand);
+    let g = groups[groups.length - 1];
+    if (!g || g.key !== key) {
+      g = { key, seq: groups.length, items: [] };
+      groups.push(g);
+    }
+    g.items.push(item);
+  }
+
+  for (const g of groups) {
+    const rep = g.items[0].cand;
+    const tier = accuracyTierInfo(rep.ppm);
+    const head = document.createElement('tr');
+    head.className = 'group-row';
+    const td = document.createElement('td');
+    td.colSpan = 16;
+    const title = document.createElement('span');
+    title.className = 'group-title';
+    const cpuText = rep.direct || rep.cpuFreq == null ? 'CPU —' : `CPU ${formatFreq(rep.cpuFreq, 3)} MHz`;
+    title.textContent = `${tier.label}（${tier.desc}）· ${formatFreq(rep.out, 6)} MHz（${signed(rep.ppm, 1)} ppm）· ${cpuText} · ${rep.direct ? '源直通' : rep.tapLabel} · ${g.items.length} 个类似方案`;
+    td.appendChild(title);
+    if (g.items.length > 1) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'group-toggle';
+      btn.textContent = `展开其余 ${g.items.length - 1} 个`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = btn.dataset.open === '1';
+        btn.dataset.open = open ? '0' : '1';
+        btn.textContent = open ? `展开其余 ${g.items.length - 1} 个` : '收起';
+        for (const row of tbody.querySelectorAll(`tr[data-group="${g.seq}"]`)) {
+          row.classList.toggle('group-hidden', open);
+        }
+      });
+      td.appendChild(btn);
+    }
+    head.appendChild(td);
+    tbody.appendChild(head);
+
+    g.items.forEach(({ cand, idx }, gi) => {
+      const tr = makeRow(cand, idx, target);
+      if (gi > 0) {
+        tr.classList.add('group-child', 'group-hidden');
+        tr.dataset.group = String(g.seq);
+      }
+      if (idx === 0) tr.classList.add('top');
+      if (idx === state.selectedIndex) tr.classList.add('selected');
+      tr.addEventListener('click', () => selectRow(idx));
+      tbody.appendChild(tr);
+    });
+  }
+
+  const tierText = state.tierFilter === 'all'
+    ? '全部分类'
+    : `${ACCURACY_TIERS.find((t) => t.id === state.tierFilter)?.label || state.tierFilter}`;
+  const folded = shown.length - groups.length;
+  $('countText').textContent =
+    `${tierText}：本档 ${filtered.length} 条，显示前 ${shown.length} 条（折叠为 ${groups.length} 个代表` +
+    (folded ? `，${folded} 个同类组合可展开` : '') +
+    `；总候选 ${candidates.length} 条，CSV 最多导出 200 条）`;
 }
 
 function selectRow(idx) {
@@ -1893,6 +2050,7 @@ function showEmpty(msg, p, pin) {
   $('bestRef').textContent = '—'; $('bestVco').textContent = '—'; $('bestDuty').textContent = '—';
   if ($('bestCpu')) $('bestCpu').textContent = '—';
   $('bestChips').textContent = '';
+  if ($('tierBar')) $('tierBar').textContent = '';
   const v = $('verdict');
   v.className = 'verdict warn';
   v.textContent = msg;
@@ -2062,7 +2220,8 @@ function configText() {
     `路径: ${c.direct ? '源直通' : '经 PLL'}`,
     `输入源频率: ${formatFreq(state.srcF, 6)} MHz`,
     `目标频率: ${formatFreq(state.target, 6)} MHz`,
-    `约束: ${$('evenOnly').checked ? '仅 50% 占空比' : '不限制占空比'}`
+    `约束: ${$('evenOnly').checked ? '仅 50% 占空比' : '不限制占空比'}`,
+    `频率档位: ${accuracyTierInfo(c.ppm).label}（${accuracyTierInfo(c.ppm).desc}）`
   ];
   if (c.direct) {
     lines.push(`MCO 预分频: ÷${divText(c.k)}`, `MCO 输出: ${formatFreq(c.out, 6)} MHz`);
@@ -2127,7 +2286,7 @@ function exportCsv() {
   const pin = state.pin;
   const header = [
     'profile', 'pin', 'path', 'preDiv', 'M', 'ref_MHz', 'band', 'N', 'VCO_MHz', 'cpuFreq_MHz', 'tapKey', 'tapLabel',
-    'pllDiv', 'postDiv', 'pllOut_MHz', 'mcoDiv', 'out_MHz', 'error_ppm', 'duty_ok', 'duty_note'
+    'pllDiv', 'postDiv', 'pllOut_MHz', 'mcoDiv', 'out_MHz', 'error_ppm', 'accuracy_tier', 'duty_ok', 'duty_note'
   ];
   const lines = [header.join(',')];
   for (const c of res.candidates) {
@@ -2138,6 +2297,7 @@ function exportCsv() {
       c.direct || c.cpuFreq == null ? '' : c.cpuFreq.toFixed(6),
       c.tapKey, c.tapLabel, c.direct ? '' : c.p, c.direct ? '' : c.postDiv,
       c.direct ? '' : c.po.toFixed(6), c.k, c.out.toFixed(8), c.ppm.toFixed(3),
+      accuracyTierInfo(c.ppm).label,
       c.dutyOk ? '1' : '0', dutyText(c.k)
     ].map(csvEscape).join(','));
   }

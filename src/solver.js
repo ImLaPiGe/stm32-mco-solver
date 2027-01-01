@@ -27,6 +27,42 @@ export function errClass(ppm) {
   return 't-bad';
 }
 
+/** Accuracy tiers: similar MCO accuracy classes are grouped, not treated as one strict exact-match list. */
+export const ACCURACY_TIERS = [
+  { id: 'exact', label: '精确匹配', desc: '0 ppm', short: '0 ppm', maxPpm: 0.05 },
+  { id: 'near', label: '高精度近似', desc: '≤ ±100 ppm（±0.01%）', short: '±100 ppm', maxPpm: 100 },
+  { id: 'usable', label: '可用近似', desc: '≤ ±1000 ppm（±0.1%）', short: '±0.1%', maxPpm: 1000 },
+  { id: 'coarse', label: '较宽近似', desc: '≤ ±16000 ppm（±1.6%）', short: '±1.6%', maxPpm: 16000 },
+  { id: 'far', label: '偏差较大', desc: '> ±16000 ppm', short: '> ±1.6%', maxPpm: Infinity }
+];
+
+export function accuracyTier(ppm) {
+  const a = Math.abs(Number(ppm) || 0);
+  for (let i = 0; i < ACCURACY_TIERS.length; i++) {
+    if (a <= ACCURACY_TIERS[i].maxPpm) return i;
+  }
+  return ACCURACY_TIERS.length - 1;
+}
+
+export function accuracyTierInfo(ppm) {
+  return ACCURACY_TIERS[accuracyTier(ppm)];
+}
+
+/** Key for folding equivalent/similar MCO register combinations into one category. */
+export function similarGroupKey(cand) {
+  const ppmKey = Math.round((Number(cand.ppm) || 0) * 100);
+  const cpuKey = cand.cpuFreq == null ? 'na' : Math.round(cand.cpuFreq * 1000);
+  return [
+    accuracyTier(cand.ppm),
+    cand.direct ? 'direct' : 'pll',
+    cand.tapKey,
+    isEvenDuty(cand.k) ? 'even' : 'odd',
+    ppmKey,
+    cpuKey,
+    Math.round((Number(cand.out) || 0) * 1e6)
+  ].join('|');
+}
+
 export function formatFreq(x, digits = 6) {
   if (!Number.isFinite(x)) return '—';
   return x.toFixed(digits).replace(/\.?0+$/, '') || '0';
@@ -130,11 +166,16 @@ export function estimateCpuFreq(profile, pin, cand, srcF) {
 function compareCandidates(target) {
   const tol = Math.max(1e-12, Math.abs(target) * 1e-12);
   return (a, b) => {
-    if (Math.abs(a.err - b.err) > tol) return a.err - b.err;
-    // 同一 MCO 误差下，CPU 主频潜力更高的方案优先（null 视为无潜力，排最后）。
+    // 先按频率精度档分类（精确 / 高精度近似 / 可用近似 / 较宽近似 / 偏差较大）。
+    const ta = accuracyTier(a.ppm);
+    const tb = accuracyTier(b.ppm);
+    if (ta !== tb) return ta - tb;
+    // 同一精度档内不要求接近得更完美：CPU 主频潜力更高的方案优先（null 排最后）。
     const ca = a.cpuFreq == null ? -1 : a.cpuFreq;
     const cb = b.cpuFreq == null ? -1 : b.cpuFreq;
     if (Math.abs(ca - cb) > 1e-9) return cb - ca;
+    // CPU 相同再按误差更小、占空比、路径、参考输入、VCO、分频排序。
+    if (Math.abs(a.err - b.err) > tol) return a.err - b.err;
     if (a.dutyOk !== b.dutyOk) return a.dutyOk ? -1 : 1;
     if (a.direct !== b.direct) return a.direct ? -1 : 1;
     if (!a.direct && !b.direct) {
