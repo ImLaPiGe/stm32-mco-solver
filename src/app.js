@@ -631,7 +631,7 @@ function renderNudgeCards(p, pin, candidates) {
       if (role) roleByIdx.set(idx, role);
       return true;
     };
-    addPick(0, ['最平衡', '同时照顾 MCO 精度和 CPU 主频误差，两边都不过分']);
+    addPick(0, ['最平衡', '优先贴近你指定的 CPU 主频，同时避免 MCO 偏差失控']);
     // 备选 1：全部枚举里 MCO 输出最准的方案（由求解器标记，不受平衡排序截断影响）。
     let bestMco = -1;
     for (let i = 0; i < candidates.length; i++) {
@@ -734,7 +734,7 @@ function renderBest(p, pin, b, target) {
   if ($('actionNote')) {
     $('actionNote').textContent = isDefault
       ? (cpuTargetActive()
-        ? '默认选的是 MCO 与 CPU 两边误差最平衡的方案；想更保 MCO 或更贴近 CPU，可回上一步换卡。'
+        ? '默认按 CPU 主频更高权重挑选两边最平衡的方案；想更保 MCO 或更贴近 CPU，可回上一步换卡。'
         : '默认推荐已选好；复制后可直接按参数配置 RCC / MCO 寄存器。')
       : '当前选的是替代方案；复制按钮会复制这一组参数。';
   }

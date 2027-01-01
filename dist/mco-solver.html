@@ -580,7 +580,7 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
       <button id="backToBoardBtn" type="button">← 上一步</button>
     </div>
     <div class="step-error" id="step3Error" hidden></div>
-    <div class="hint">兜底规则：指定的 CPU 主频不会超过芯片上限。MCO 精度和 CPU 主频不能同时满足时，默认选两边相对误差加权后最平衡的方案（MCO 权重更高），并在方案页同时给出“MCO 更准 / CPU 更准”的备选，不会为了刚好卡住 CPU 而把 MCO 误差放得很大。</div>
+    <div class="hint">兜底规则：指定的 CPU 主频不会超过芯片上限。MCO 精度和 CPU 主频不能同时满足时，按 CPU 权重更高（2 倍）的平方误差挑最平衡的方案，且不会为追 CPU 把 MCO 偏差拉到 ±1.6% 以外；方案页还会同时给出“MCO 更准 / CPU 更准”的备选。</div>
   </section>
 
   <section class="panel wizard-step" data-step="4" id="stepChoose">
@@ -688,7 +688,7 @@ code { font-family: var(--mono); font-size: 12px; background: #f1f4f8; padding: 
           <li><b>H5 / H7 抽头修正</b>：MCO1 的 PLL 源是 <b>PLL1Q</b>（Q 为 1–128），不是 PLLP；MCO2 可选 PLL1P 或 PLL2P。H7 的 PLL1P 必须为偶数 2–128（H723/H733 允许 1），PLL2P 不要求偶数；PLL 输出上限不再误用 VCO 上限（H743 按 480 MHz、H723/H7RS 按 550 MHz 档）。</li>
           <li><b>F1</b>：没有 DIVM/DIVN/DIVP，只有 PLL 输入 ÷1/÷2、倍频 ×2…×16；MCO 选 PLL 时固定再 ÷2，MCO 本身无预分频。</li>
           <li><b>路径分离</b>：选择“经 PLL”时只枚举 PLL 路径，选择“源直通”时只枚举直通；不会再在经 PLL 的结果里混入直通方案。</li>
-          <li><b>CPU 主频指定（第 3 步）</b>：指定 CPU 主频后，不会为了刚好命中 CPU 而牺牲 MCO 精度，而是按“MCO 相对误差 + 0.75 × CPU 相对误差”挑最平衡的方案（严格不超过该芯片 CPU 上限）；方案页默认展示最平衡方案，并额外给出“MCO 更准 / CPU 更准”两张备选卡。H5/H7 走 MCO2 时 CPU 可用独立 PLL1 配置，结果卡会写明实际能到的主频与偏差。源直通模式不建模 CPU 主频。</li>
+          <li><b>CPU 主频指定（第 3 步）</b>：指定 CPU 主频后，CPU 主频权重高于 MCO（平方误差中 CPU 计 2 倍权重），但不会让 MCO 偏差超过 ±1.6% 去追 CPU（严格不超过该芯片 CPU 上限）；方案页默认展示最平衡方案，并额外给出“MCO 更准 / CPU 更准”两张备选卡。H5/H7 走 MCO2 时 CPU 可用独立 PLL1 配置，结果卡会写明实际能到的主频与偏差。源直通模式不建模 CPU 主频。</li>
           <li><b>CubeMX 风格时钟树（第 5 步）</b>：上方一行展示 CPU / SYSCLK / HCLK / PCLK 主频链，下方浅蓝大框包住 PLLM → 参考 → PLLN → VCO → 抽头 → PLL 输出，后面接 MCO 分频、MCO 引脚与负载；蓝色高亮对应当前选中方案。</li>
           <li><b>新增系列</b>：U5（PLL1R 输出、MCO 分频 /1,/2,/4,/8,/16、VCO 128–544 MHz）、L5、C0（无 PLL，仅直通，MCO 分频 /1…/128）、G0B1/G0C1 双 MCO，以及 WB / WL 拆分（WB 仅 PLLRCLK，WL 可选 PLLRCLK / PLLPCLK / PLLQCLK）。</li>
           <li><b>未建模</b>：小数分频（fractional PLL）、PLLI2S / PLLSAI / PLL2 / PLL3 的完整系统时钟树、MCO 引脚复用与 GPIO 速度、具体封装的 AF 映射、VOS 电压档对 PLL 上限的影响。结果用于方案筛选，落地前请按对应型号 RM/DS 复核。</li>
@@ -1622,18 +1622,23 @@ function compareCandidates(target, cpuTarget = 0) {
   const tol = Math.max(1e-12, Math.abs(target) * 1e-12);
   const wantCpu = Number.isFinite(cpuTarget) && cpuTarget > 0;
   const cpuTierOf = (c) => (c.cpuTargetPpm == null ? ACCURACY_TIERS.length - 1 : accuracyTier(c.cpuTargetPpm));
-  // 指定 CPU 主频时的平衡权重：CPU 相对误差按 75% 计入，MCO 输出误差权重更高，
-  // 避免为了刚好命中 CPU 而把 MCO 误差放大到“较宽近似/偏差较大”。
-  const CPU_TARGET_WEIGHT = 0.75;
-  const balanceScore = (c) => (c.cpuTargetPpm == null
-    ? Infinity
-    : Math.abs(c.ppm) + CPU_TARGET_WEIGHT * Math.abs(c.cpuTargetPpm));
+  // 指定 CPU 主频时：CPU 是系统主频，权重高于 MCO（2 倍），但用平方误差计分，
+  // 避免线性加权时小的 CPU 改善把 MCO 误差一下推到极端；同时 MCO 偏差超过 ±1.6%
+  //（accuracyTiers 的“偏差较大”）的候选不参与平衡，避免为追一个不可达的 CPU 目标毁掉 MCO。
+  const CPU_TARGET_WEIGHT = 2;
+  const MCO_BALANCE_CAP_PPM = 16000;
+  const balanceScore = (c) => {
+    if (c.cpuTargetPpm == null) return Infinity;
+    const pm = Math.abs(c.ppm);
+    if (pm > MCO_BALANCE_CAP_PPM) return Infinity;
+    return pm * pm + CPU_TARGET_WEIGHT * c.cpuTargetPpm * c.cpuTargetPpm;
+  };
   return (a, b) => {
     const ta = accuracyTier(a.ppm);
     const tb = accuracyTier(b.ppm);
     if (wantCpu) {
       // 用户指定了 CPU 主频：不一定非要把 CPU 刚好卡到目标，
-      // 而是把 MCO 相对误差与 CPU 相对误差加权求和，挑“两边都不过分”的最平衡方案。
+      // 而是在 MCO 仍处于近似范围内的候选中，让 CPU 权重更高的平方误差最小。
       const sa = balanceScore(a);
       const sb = balanceScore(b);
       if (sa !== sb) return sa < sb ? -1 : 1;
@@ -2542,7 +2547,7 @@ function renderNudgeCards(p, pin, candidates) {
       if (role) roleByIdx.set(idx, role);
       return true;
     };
-    addPick(0, ['最平衡', '同时照顾 MCO 精度和 CPU 主频误差，两边都不过分']);
+    addPick(0, ['最平衡', '优先贴近你指定的 CPU 主频，同时避免 MCO 偏差失控']);
     // 备选 1：全部枚举里 MCO 输出最准的方案（由求解器标记，不受平衡排序截断影响）。
     let bestMco = -1;
     for (let i = 0; i < candidates.length; i++) {
@@ -2645,7 +2650,7 @@ function renderBest(p, pin, b, target) {
   if ($('actionNote')) {
     $('actionNote').textContent = isDefault
       ? (cpuTargetActive()
-        ? '默认选的是 MCO 与 CPU 两边误差最平衡的方案；想更保 MCO 或更贴近 CPU，可回上一步换卡。'
+        ? '默认按 CPU 主频更高权重挑选两边最平衡的方案；想更保 MCO 或更贴近 CPU，可回上一步换卡。'
         : '默认推荐已选好；复制后可直接按参数配置 RCC / MCO 寄存器。')
       : '当前选的是替代方案；复制按钮会复制这一组参数。';
   }

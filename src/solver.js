@@ -247,18 +247,23 @@ function compareCandidates(target, cpuTarget = 0) {
   const tol = Math.max(1e-12, Math.abs(target) * 1e-12);
   const wantCpu = Number.isFinite(cpuTarget) && cpuTarget > 0;
   const cpuTierOf = (c) => (c.cpuTargetPpm == null ? ACCURACY_TIERS.length - 1 : accuracyTier(c.cpuTargetPpm));
-  // 指定 CPU 主频时的平衡权重：CPU 相对误差按 75% 计入，MCO 输出误差权重更高，
-  // 避免为了刚好命中 CPU 而把 MCO 误差放大到“较宽近似/偏差较大”。
-  const CPU_TARGET_WEIGHT = 0.75;
-  const balanceScore = (c) => (c.cpuTargetPpm == null
-    ? Infinity
-    : Math.abs(c.ppm) + CPU_TARGET_WEIGHT * Math.abs(c.cpuTargetPpm));
+  // 指定 CPU 主频时：CPU 是系统主频，权重高于 MCO（2 倍），但用平方误差计分，
+  // 避免线性加权时小的 CPU 改善把 MCO 误差一下推到极端；同时 MCO 偏差超过 ±1.6%
+  //（accuracyTiers 的“偏差较大”）的候选不参与平衡，避免为追一个不可达的 CPU 目标毁掉 MCO。
+  const CPU_TARGET_WEIGHT = 2;
+  const MCO_BALANCE_CAP_PPM = 16000;
+  const balanceScore = (c) => {
+    if (c.cpuTargetPpm == null) return Infinity;
+    const pm = Math.abs(c.ppm);
+    if (pm > MCO_BALANCE_CAP_PPM) return Infinity;
+    return pm * pm + CPU_TARGET_WEIGHT * c.cpuTargetPpm * c.cpuTargetPpm;
+  };
   return (a, b) => {
     const ta = accuracyTier(a.ppm);
     const tb = accuracyTier(b.ppm);
     if (wantCpu) {
       // 用户指定了 CPU 主频：不一定非要把 CPU 刚好卡到目标，
-      // 而是把 MCO 相对误差与 CPU 相对误差加权求和，挑“两边都不过分”的最平衡方案。
+      // 而是在 MCO 仍处于近似范围内的候选中，让 CPU 权重更高的平方误差最小。
       const sa = balanceScore(a);
       const sb = balanceScore(b);
       if (sa !== sb) return sa < sb ? -1 : 1;
